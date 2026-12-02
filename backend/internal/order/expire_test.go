@@ -37,7 +37,7 @@ func TestExpireUnpaid(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	for _, name := range []string{"0001_init.up.sql", "0003_cloudpayments.sql", "0004_frontend.up.sql", "0005_delivery_method.up.sql", "0006_connected_ui.up.sql", "0007_shop_events.up.sql", "0008_checkout_requests.up.sql"} {
+	for _, name := range []string{"0001_init.up.sql", "0003_cloudpayments.sql", "0004_frontend.up.sql", "0005_delivery_method.up.sql", "0006_connected_ui.up.sql", "0007_shop_events.up.sql", "0008_checkout_requests.up.sql", "0011_email_outbox.up.sql"} {
 		sql, err := os.ReadFile(filepath.Join("..", "..", "migrations", name))
 		if err != nil {
 			t.Fatal(err)
@@ -128,6 +128,14 @@ func TestExpireUnpaid(t *testing.T) {
 	}
 	if history != 2 || returns != 2 {
 		t.Fatalf("история: %d, движения склада: %d, ожидали по 2", history, returns)
+	}
+	// 6 заказов → 12 писем об оформлении; 2 автоотмены → ещё по письму покупателю и продавцу.
+	var expiredMails int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM email_outbox WHERE subject LIKE '%не оплачен' OR (subject LIKE 'Заказ % отменён' AND to_email='buyer@example.test')").Scan(&expiredMails); err != nil {
+		t.Fatal(err)
+	}
+	if expiredMails != 4 {
+		t.Fatalf("писем об автоотмене %d, ожидали 4 (покупателю и продавцу по двум заказам)", expiredMails)
 	}
 
 	if n, err := ExpireUnpaid(ctx, pool, time.Hour); err != nil || n != 0 {

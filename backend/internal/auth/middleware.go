@@ -21,8 +21,9 @@ func ValidateUser(pool *pgxpool.Pool) func(http.Handler) http.Handler {
 			}
 			var role string
 			var blocked bool
-			err := pool.QueryRow(r.Context(), "SELECT r.name,u.is_blocked FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=$1", claims.UserID).Scan(&role, &blocked)
-			if err != nil || blocked || role != claims.Role {
+			var version int
+			err := pool.QueryRow(r.Context(), "SELECT r.name,u.is_blocked,u.token_version FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=$1", claims.UserID).Scan(&role, &blocked, &version)
+			if err != nil || blocked || role != claims.Role || version != claims.Version {
 				writeErr(w, http.StatusUnauthorized, "invalid or expired token")
 				return
 			}

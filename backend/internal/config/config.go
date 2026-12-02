@@ -28,6 +28,10 @@ type Config struct {
 	TrustedProxies []*net.IPNet
 	// Через сколько неоплаченный заказ отменяется (только при включённой онлайн-оплате). 0 — никогда.
 	OrderPaymentTimeout time.Duration
+	// Адрес витрины для ссылок в письмах.
+	AppURL string
+	// SMTP для писем. Без SMTP_HOST письма только пишутся в лог.
+	SMTPHost, SMTPPort, SMTPUser, SMTPPassword, SMTPFrom string
 }
 
 // OnlinePayments: покупатель платит на сайте (ключи CloudPayments или учебный демо-режим).
@@ -52,6 +56,13 @@ func Load() (*Config, error) {
 		CPAPISecret:  os.Getenv("CLOUDPAYMENTS_API_SECRET"),
 		CPPublicDemo: os.Getenv("CLOUDPAYMENTS_PUBLIC_DEMO") == "true",
 		RateLimit:    os.Getenv("RATE_LIMIT") != "off",
+
+		AppURL:       getenv("APP_URL", "http://127.0.0.1:3000"),
+		SMTPHost:     os.Getenv("SMTP_HOST"),
+		SMTPPort:     getenv("SMTP_PORT", "587"),
+		SMTPUser:     os.Getenv("SMTP_USER"),
+		SMTPPassword: os.Getenv("SMTP_PASSWORD"),
+		SMTPFrom:     getenv("SMTP_FROM", "Market <no-reply@market.local>"),
 	}
 	for _, cidr := range strings.Split(getenv("TRUSTED_PROXIES", defaultTrustedProxies), ",") {
 		if cidr = strings.TrimSpace(cidr); cidr == "" || cidr == "none" {

@@ -1,0 +1,46 @@
+package order
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+
+	"shopai/internal/notify"
+)
+
+// notifyCreated ставит в очередь письма о новом заказе покупателю и продавцу (в транзакции оформления).
+func notifyCreated(ctx context.Context, db notify.DB, o *Order) error {
+	lines := make([]notify.OrderLine, 0, len(o.Items))
+	for _, it := range o.Items {
+		name := it.ProductName
+		if it.VariantLabel != "" {
+			name += " (" + it.VariantLabel + ")"
+		}
+		lines = append(lines, notify.OrderLine{Name: name, Quantity: it.Quantity, Price: it.UnitPrice})
+	}
+	subject, body := notify.OrderCreatedBuyer(o.Number, o.TotalAmount, lines)
+	if err := notify.Enqueue(ctx, db, o.CustomerEmail, subject, body); err != nil {
+		return err
+	}
+	return notifySeller(ctx, db, o.ShopID, func() (string, string) { return notify.OrderCreatedSeller(o.Number, o.TotalAmount, lines) })
+}
+
+// NotifyPaid — письмо продавцу об оплате; вызывается платёжным модулем в его транзакции.
+func NotifyPaid(ctx context.Context, tx pgx.Tx, orderID int64) error {
+	var number string
+	var total float64
+	var shopID int64
+	if err := tx.QueryRow(ctx, "SELECT number, total_amount::float8, shop_id FROM orders WHERE id = $1", orderID).Scan(&number, &total, &shopID); err != nil {
+		return err
+	}
+	return notifySeller(ctx, tx, shopID, func() (string, string) { return notify.OrderPaidSeller(number, total) })
+}
+
+func notifySeller(ctx context.Context, db notify.DB, shopID int64, msg func() (string, string)) error {
+	to, err := notify.SellerEmail(ctx, db, shopID)
+	if err != nil {
+		return err
+	}
+	subject, body := msg()
+	return notify.Enqueue(ctx, db, to, subject, body)
+}

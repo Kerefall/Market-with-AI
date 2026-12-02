@@ -101,7 +101,22 @@ func (h *Handler) record(ctx context.Context, o *orderRow, id string, amount flo
 	if _, err = tx.Exec(ctx, "UPDATE orders SET payment_status=$2 WHERE id=$1", o.id, orderStatus); err != nil {
 		return err
 	}
+	if success && paid != "paid" {
+		if err = h.paid(ctx, tx, o.id); err != nil {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
+}
+
+// OnPaid вызывается в транзакции, когда заказ впервые становится оплаченным (уведомления).
+func (h *Handler) OnPaid(fn func(ctx context.Context, tx pgx.Tx, orderID int64) error) { h.onPaid = fn }
+
+func (h *Handler) paid(ctx context.Context, tx pgx.Tx, orderID int64) error {
+	if h.onPaid == nil {
+		return nil
+	}
+	return h.onPaid(ctx, tx, orderID)
 }
 
 func (h *Handler) sync(ctx context.Context, number string, o *orderRow, id int64) (string, error) {

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"shopai/internal/catalog"
+	"shopai/internal/notify"
 )
 
 // ExpireUnpaid отменяет новые заказы, не оплаченные дольше timeout, и возвращает зарезервированный товар.
@@ -66,6 +67,17 @@ func expireOne(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) (
 	}
 	// changed_by = NULL: статус сменила система, а не продавец.
 	if _, err = tx.Exec(ctx, "INSERT INTO order_status_history (order_id, status) VALUES ($1, 'cancelled')", id); err != nil {
+		return false, err
+	}
+	var buyerEmail string
+	if err = tx.QueryRow(ctx, "SELECT customer_email FROM orders WHERE id = $1", id).Scan(&buyerEmail); err != nil {
+		return false, err
+	}
+	subject, body := notify.OrderExpiredBuyer(number)
+	if err = notify.Enqueue(ctx, tx, buyerEmail, subject, body); err != nil {
+		return false, err
+	}
+	if err = notifySeller(ctx, tx, shopID, func() (string, string) { return notify.OrderExpiredSeller(number) }); err != nil {
 		return false, err
 	}
 	if err = tx.Commit(ctx); err != nil {

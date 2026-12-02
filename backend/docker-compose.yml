@@ -32,6 +32,13 @@ services:
       CLOUDPAYMENTS_API_SECRET: ${CLOUDPAYMENTS_API_SECRET:-}
       CLOUDPAYMENTS_PUBLIC_DEMO: ${CLOUDPAYMENTS_PUBLIC_DEMO:-false}
       ORDER_PAYMENT_TIMEOUT: ${ORDER_PAYMENT_TIMEOUT:-1h}
+      APP_URL: ${APP_URL:-http://127.0.0.1:3000}
+      # По умолчанию письма уходят в Mailpit (http://127.0.0.1:8025), наружу ничего не отправляется.
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-Market <no-reply@market.local>}
     volumes:
       - uploads:/uploads
     ports:
@@ -39,6 +46,14 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  # Почтовый сервер для разработки: принимает все письма API и показывает их в веб-интерфейсе.
+  mailpit:
+    image: axllent/mailpit:v1.21.8
+    ports:
+      - "127.0.0.1:8025:8025"
 
 volumes:
   pgdata:

@@ -2,6 +2,7 @@ package payment
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -33,6 +34,7 @@ type Handler struct {
 	client     *http.Client
 	apiURL     string
 	publicDemo bool
+	onPaid     func(ctx context.Context, tx pgx.Tx, orderID int64) error
 }
 
 func NewHandler(pool *pgxpool.Pool, publicID, secret string) *Handler {

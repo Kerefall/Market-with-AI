@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -50,6 +51,17 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 	reviewsByIP := limit(10, time.Minute, clientIPKey)
 	// Выжимка отзывов обычно берётся из кеша, но промах кеша вызывает ИИ, поэтому лимит тоже нужен.
 	summaryByIP := limit(60, time.Minute, clientIPKey)
+	// Восстановление пароля: не больше 3 писем в час на один адрес, чтобы им нельзя было заспамить ящик.
+	forgotByIP := limit(10, time.Hour, clientIPKey)
+	forgotByEmail := limit(3, time.Hour, loginEmailKey)
+	resetByIP := limit(10, time.Minute, clientIPKey)
+	// Смена пароля требует текущий пароль: ограничиваем подбор по угнанной сессии.
+	changePasswordByUser := limit(10, 15*time.Minute, func(r *http.Request) string {
+		if c := auth.FromContext(r.Context()); c != nil {
+			return "user:" + strconv.FormatInt(c.UserID, 10)
+		}
+		return ""
+	})
 
 	userH := user.NewHandler(user.NewService(user.NewRepository(pool), cfg.JWTSecret))
 	shopH := shop.NewHandler(pool)
@@ -58,6 +70,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 	orderH := order.NewHandler(pool)
 	payH := payment.NewHandler(pool, cfg.CPPublicID, cfg.CPAPISecret)
 	payH.EnablePublicDemo(cfg.CPPublicDemo)
+	payH.OnPaid(order.NotifyPaid)
 	aiH := ai.NewHandler(pool, ai.NewClient(cfg.LLMURL, cfg.LLMKey, cfg.LLMModel))
 	analyticsH := analytics.NewHandler(pool)
 	adminH := admin.NewHandler(pool)
@@ -90,6 +103,8 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 		r.Get("/uploads/{name}", uploadH.Get)
 		r.With(registerByIP).Post("/auth/register", userH.Register)
 		r.With(loginByIP, loginByEmail).Post("/auth/login", userH.Login)
+		r.With(forgotByIP, forgotByEmail).Post("/auth/password/forgot", userH.ForgotPassword)
+		r.With(resetByIP).Post("/auth/password/reset", userH.ResetPassword)
 
 		r.Get("/catalog/products", catalogH.PublicList)
 		r.Get("/catalog/products/{id}", catalogH.PublicGet)
@@ -119,6 +134,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 			r.Use(auth.Authenticate(cfg.JWTSecret), auth.ValidateUser(pool))
 			r.Get("/me", userH.Me)
 			r.Patch("/me", userH.UpdateMe)
+			r.With(changePasswordByUser).Post("/me/password", userH.ChangePassword)
 			r.Get("/buyer/addresses", buyerH.Addresses)
 			r.Post("/buyer/addresses", buyerH.Addresses)
 			r.Delete("/buyer/addresses/{id}", buyerH.DeleteAddress)

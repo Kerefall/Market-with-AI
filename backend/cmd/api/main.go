@@ -13,6 +13,7 @@ import (
 	"shopai/internal/config"
 	"shopai/internal/db"
 	"shopai/internal/httpapi"
+	"shopai/internal/notify"
 	"shopai/internal/order"
 	"shopai/migrations"
 )
@@ -36,6 +37,16 @@ func main() {
 	if err := db.Migrate(ctx, pool, migrations.FS); err != nil {
 		log.Fatalf("migrate: %v", err)
 	}
+
+	notify.SetAppURL(cfg.AppURL)
+	var mailer notify.Mailer = notify.LogMailer{}
+	if cfg.SMTPHost != "" {
+		mailer = notify.SMTPMailer{Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser, Password: cfg.SMTPPassword, From: cfg.SMTPFrom}
+		log.Printf("notify: письма через SMTP %s:%s", cfg.SMTPHost, cfg.SMTPPort)
+	} else {
+		log.Println("notify: SMTP_HOST не задан, письма пишутся в лог")
+	}
+	go notify.Run(ctx, pool, mailer, 5*time.Second)
 
 	// Без онлайн-оплаты заказы штатно остаются неоплаченными до получения, их не отменяем.
 	if cfg.OnlinePayments() && cfg.OrderPaymentTimeout > 0 {

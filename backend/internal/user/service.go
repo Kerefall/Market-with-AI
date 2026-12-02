@@ -40,11 +40,8 @@ func (s *Service) Register(ctx context.Context, email, password string, requeste
 	if _, err := mail.ParseAddress(email); err != nil {
 		return nil, errors.Join(ErrInvalidInput, errors.New("bad email"))
 	}
-	if len(password) > 72 {
-		return nil, errors.Join(ErrInvalidInput, errors.New("password is too long"))
-	}
-	if len(password) < 8 {
-		return nil, errors.Join(ErrInvalidInput, errors.New("password must be at least 8 characters"))
+	if err := validatePassword(password); err != nil {
+		return nil, err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -67,7 +64,7 @@ func (s *Service) Login(ctx context.Context, email, password string) (string, *U
 	if u.IsBlocked {
 		return "", nil, ErrInvalidCredentials
 	}
-	token, err := auth.Sign(s.jwtSecret, u.ID, u.Role, s.tokenTTL)
+	token, err := auth.Sign(s.jwtSecret, u.ID, u.Role, u.TokenVersion, s.tokenTTL)
 	if err != nil {
 		return "", nil, err
 	}

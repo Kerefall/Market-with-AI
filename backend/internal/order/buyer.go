@@ -6,6 +6,7 @@ import (
 	"shopai/internal/auth"
 	"shopai/internal/catalog"
 	"shopai/internal/httpx"
+	"shopai/internal/notify"
 )
 
 func (h *Handler) Mine(w http.ResponseWriter, r *http.Request) {
@@ -68,6 +69,10 @@ func (h *Handler) CancelMine(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil {
 		_, err = tx.Exec(r.Context(), "INSERT INTO order_status_history(order_id,status,changed_by) VALUES($1,'cancelled',$2)", id, user)
+	}
+	if err == nil {
+		number := chi.URLParam(r, "number")
+		err = notifySeller(r.Context(), tx, shopID, func() (string, string) { return notify.OrderCancelledByBuyerSeller(number) })
 	}
 	if err == nil {
 		err = tx.Commit(r.Context())

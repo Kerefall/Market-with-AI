@@ -108,6 +108,10 @@ func (h *Handler) DemoComplete(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, err)
 		return
 	}
+	if err = h.paid(ctx, tx, o.id); err != nil {
+		httpx.Internal(w, err)
+		return
+	}
 	if err = tx.Commit(ctx); err != nil {
 		httpx.Internal(w, err)
 		return

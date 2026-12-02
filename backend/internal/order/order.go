@@ -22,6 +22,7 @@ import (
 	"shopai/internal/analytics"
 	"shopai/internal/auth"
 	"shopai/internal/catalog"
+	"shopai/internal/notify"
 	"shopai/internal/httpx"
 	"shopai/internal/promotion"
 	"shopai/internal/shop"
@@ -395,6 +396,9 @@ func (h *Handler) create(ctx context.Context, in createInput) ([]*Order, error) 
 			"INSERT INTO order_status_history (order_id, status, changed_by) VALUES ($1, 'new', NULL)", o.ID); err != nil {
 			return nil, err
 		}
+		if err := notifyCreated(ctx, tx, o); err != nil {
+			return nil, err
+		}
 		result = append(result, o)
 	}
 	if in.RequestID != "" {
@@ -585,6 +589,16 @@ func (h *Handler) ChangeStatus(w http.ResponseWriter, r *http.Request) {
 	if _, err := tx.Exec(ctx,
 		"INSERT INTO order_status_history (order_id, status, changed_by) VALUES ($1, $2, $3)",
 		id, in.Status, claims.UserID); err != nil {
+		httpx.Internal(w, err)
+		return
+	}
+	var number, buyerEmail string
+	if err := tx.QueryRow(ctx, "SELECT number, customer_email FROM orders WHERE id = $1", id).Scan(&number, &buyerEmail); err != nil {
+		httpx.Internal(w, err)
+		return
+	}
+	subject, body := notify.OrderStatusBuyer(number, in.Status)
+	if err := notify.Enqueue(ctx, tx, buyerEmail, subject, body); err != nil {
 		httpx.Internal(w, err)
 		return
 	}
