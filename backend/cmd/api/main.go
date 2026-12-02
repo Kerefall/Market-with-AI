@@ -13,6 +13,7 @@ import (
 	"shopai/internal/config"
 	"shopai/internal/db"
 	"shopai/internal/httpapi"
+	"shopai/internal/order"
 	"shopai/migrations"
 )
 
@@ -34,6 +35,11 @@ func main() {
 
 	if err := db.Migrate(ctx, pool, migrations.FS); err != nil {
 		log.Fatalf("migrate: %v", err)
+	}
+
+	// Без онлайн-оплаты заказы штатно остаются неоплаченными до получения, их не отменяем.
+	if cfg.OnlinePayments() && cfg.OrderPaymentTimeout > 0 {
+		go order.RunExpiry(ctx, pool, cfg.OrderPaymentTimeout, time.Minute)
 	}
 
 	srv := &http.Server{

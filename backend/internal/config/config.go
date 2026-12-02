@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"time"
 )
 
 type Config struct {
@@ -25,6 +26,13 @@ type Config struct {
 	RateLimit bool
 	// Сети прокси, которым разрешено передавать IP клиента в X-Real-IP / X-Forwarded-For.
 	TrustedProxies []*net.IPNet
+	// Через сколько неоплаченный заказ отменяется (только при включённой онлайн-оплате). 0 — никогда.
+	OrderPaymentTimeout time.Duration
+}
+
+// OnlinePayments: покупатель платит на сайте (ключи CloudPayments или учебный демо-режим).
+func (c *Config) OnlinePayments() bool {
+	return (c.CPPublicID != "" && c.CPAPISecret != "") || c.CPPublicDemo
 }
 
 // По умолчанию доверяем локальным и частным сетям: там работают фронтенд и docker-сеть.
@@ -54,6 +62,15 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("TRUSTED_PROXIES: %w", err)
 		}
 		c.TrustedProxies = append(c.TrustedProxies, n)
+	}
+	switch v := getenv("ORDER_PAYMENT_TIMEOUT", "1h"); v {
+	case "0", "off":
+	default:
+		d, err := time.ParseDuration(v)
+		if err != nil || d < time.Minute {
+			return nil, fmt.Errorf("ORDER_PAYMENT_TIMEOUT: нужна длительность от 1m, например 30m или 2h, либо off")
+		}
+		c.OrderPaymentTimeout = d
 	}
 	if c.DatabaseURL == "" {
 		return nil, errors.New("DATABASE_URL is not set")
