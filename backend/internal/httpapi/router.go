@@ -39,17 +39,17 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 		}
 		return ratelimit.New(n, per).Middleware(key)
 	}
-	loginByIP := limit(10, time.Minute, ratelimit.ByIP)
+	loginByIP := limit(10, time.Minute, clientIPKey)
 	loginByEmail := limit(20, 15*time.Minute, loginEmailKey)
-	registerByIP := limit(10, time.Hour, ratelimit.ByIP)
-	eventsByIP := limit(120, time.Minute, ratelimit.ByIP)
-	ordersByIP := limit(20, time.Minute, ratelimit.ByIP)
-	quoteByIP := limit(30, time.Minute, ratelimit.ByIP)
+	registerByIP := limit(10, time.Hour, clientIPKey)
+	eventsByIP := limit(120, time.Minute, clientIPKey)
+	ordersByIP := limit(20, time.Minute, clientIPKey)
+	quoteByIP := limit(30, time.Minute, clientIPKey)
 	// Один общий лимит на поиск заказа по номеру и операции оплаты: мешает перебирать номера заказов.
-	orderLookupByIP := limit(60, time.Minute, ratelimit.ByIP)
-	reviewsByIP := limit(10, time.Minute, ratelimit.ByIP)
+	orderLookupByIP := limit(60, time.Minute, clientIPKey)
+	reviewsByIP := limit(10, time.Minute, clientIPKey)
 	// Выжимка отзывов обычно берётся из кеша, но промах кеша вызывает ИИ, поэтому лимит тоже нужен.
-	summaryByIP := limit(60, time.Minute, ratelimit.ByIP)
+	summaryByIP := limit(60, time.Minute, clientIPKey)
 
 	userH := user.NewHandler(user.NewService(user.NewRepository(pool), cfg.JWTSecret))
 	shopH := shop.NewHandler(pool)

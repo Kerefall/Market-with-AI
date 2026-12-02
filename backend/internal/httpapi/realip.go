@@ -2,27 +2,45 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"strings"
+
+	"shopai/internal/ratelimit"
 )
+
+type proxiedKey struct{}
 
 // realIP подменяет r.RemoteAddr адресом клиента из X-Real-IP / X-Forwarded-For,
 // но только если запрос пришёл от доверенного прокси (фронтенд Next.js, nginx).
 // Иначе любой клиент мог бы подставить чужой IP и обойти лимиты.
+// Если доверенный прокси адрес клиента не передал, запрос помечается: его IP — это адрес
+// самого прокси, общий для всех посетителей, и лимитировать по нему нельзя.
 func realIP(trusted []*net.IPNet) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if peer := remoteIP(r.RemoteAddr); peer != nil && ipIn(peer, trusted) {
 				if ip := forwardedIP(r); ip != "" {
 					r.RemoteAddr = ip
+				} else {
+					r = r.WithContext(context.WithValue(r.Context(), proxiedKey{}, true))
 				}
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// clientIPKey — ключ лимита по IP клиента. Пустая строка (без лимита), если IP клиента неизвестен:
+// иначе все посетители за прокси делили бы один общий лимит.
+func clientIPKey(r *http.Request) string {
+	if unknown, _ := r.Context().Value(proxiedKey{}).(bool); unknown {
+		return ""
+	}
+	return ratelimit.ByIP(r)
 }
 
 func forwardedIP(r *http.Request) string {

@@ -41,6 +41,31 @@ func TestRealIP(t *testing.T) {
 	}
 }
 
+func TestClientIPKeyBehindProxyWithoutIP(t *testing.T) {
+	_, local, _ := net.ParseCIDR("127.0.0.0/8")
+	trusted := []*net.IPNet{local}
+	key := func(remote, realIPHeader string) string {
+		var got string
+		h := realIP(trusted)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = clientIPKey(r) }))
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = remote
+		if realIPHeader != "" {
+			req.Header.Set("X-Real-IP", realIPHeader)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		return got
+	}
+	if k := key("127.0.0.1:5000", ""); k != "" {
+		t.Fatalf("прокси не передал IP клиента — лимит по IP не применяется, got %q", k)
+	}
+	if k := key("127.0.0.1:5000", "203.0.113.7"); k != "203.0.113.7" {
+		t.Fatalf("прокси передал IP: got %q", k)
+	}
+	if k := key("198.51.100.1:5000", ""); k != "198.51.100.1" {
+		t.Fatalf("прямой клиент лимитируется по своему IP: got %q", k)
+	}
+}
+
 func TestLoginEmailKeyKeepsBody(t *testing.T) {
 	body := `{"email":"  Seller@Shop.Test ","password":"x"}`
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
