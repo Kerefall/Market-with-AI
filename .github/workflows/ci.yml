@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend — vet и тесты
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: shop
+          POSTGRES_PASSWORD: shop
+          POSTGRES_DB: migtest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U shop -d migtest"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      MIGRATE_TEST_DATABASE_URL: postgres://shop:shop@localhost:5432/migtest?sslmode=disable
+      PAYMENT_TEST_DATABASE_URL: postgres://shop:shop@localhost:5432/paytest?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Отдельная база для теста оплаты
+        run: PGPASSWORD=shop psql -h localhost -U shop -d migtest -c 'CREATE DATABASE paytest'
+      - run: go vet ./...
+      - run: go test -count=1 ./...
+
+  smoke:
+    name: Backend — сквозная проверка в Docker
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      CLOUDPAYMENTS_PUBLIC_DEMO: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Запуск API и базы
+        run: docker compose up -d --build
+      - name: Ожидание /health
+        run: |
+          for _ in $(seq 1 60); do
+            curl -sf http://localhost:8080/health && exit 0
+            sleep 2
+          done
+          echo "API не поднялся"; exit 1
+      - run: bash scripts/smoke.sh
+      - name: Логи API при ошибке
+        if: failure()
+        run: docker compose logs api
+      - name: Остановка
+        if: always()
+        run: docker compose down -v
+
+  frontend:
+    name: Frontend — lint, типы, сборка
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
