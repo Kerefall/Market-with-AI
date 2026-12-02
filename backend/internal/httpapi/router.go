@@ -48,6 +48,8 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 	// Один общий лимит на поиск заказа по номеру и операции оплаты: мешает перебирать номера заказов.
 	orderLookupByIP := limit(60, time.Minute, ratelimit.ByIP)
 	reviewsByIP := limit(10, time.Minute, ratelimit.ByIP)
+	// Выжимка отзывов обычно берётся из кеша, но промах кеша вызывает ИИ, поэтому лимит тоже нужен.
+	summaryByIP := limit(60, time.Minute, ratelimit.ByIP)
 
 	userH := user.NewHandler(user.NewService(user.NewRepository(pool), cfg.JWTSecret))
 	shopH := shop.NewHandler(pool)
@@ -98,6 +100,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 		r.Get("/payments/config", payH.Config)
 		r.With(ordersByIP, auth.Optional(cfg.JWTSecret), auth.ValidateUser(pool)).Post("/orders", orderH.Create)
 		r.With(auth.Optional(cfg.JWTSecret), auth.ValidateUser(pool)).Get("/catalog/products/{id}/reviews", reviewH.List)
+		r.With(summaryByIP).Get("/catalog/products/{id}/reviews/summary", aiH.ReviewSummary)
 		r.With(quoteByIP).Post("/promotions/quote", promotionH.Quote)
 		r.With(orderLookupByIP).Get("/orders/{number}", orderH.Track)
 
