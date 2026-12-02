@@ -1,4 +1,4 @@
-# Render Blueprint: бэкенд и фронтенд на бесплатном тарифе. База — Neon (см. deploy/README.md).
+
 # Значения с sync: false Render спросит при создании Blueprint.
 services:
   - type: web
