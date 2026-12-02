@@ -19,14 +19,14 @@ type Repository struct{ pool *pgxpool.Pool }
 
 func NewRepository(pool *pgxpool.Pool) *Repository { return &Repository{pool: pool} }
 
-const selectUser = `SELECT u.id, u.email, u.password_hash, r.name, u.created_at
+const selectUser = `SELECT u.id, u.email, u.password_hash, r.name, u.created_at, u.display_name, u.phone, u.is_blocked
 	FROM users u JOIN roles r ON r.id = u.role_id `
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scan(s scanner) (*User, error) {
 	var u User
-	if err := s.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt); err != nil {
+	if err := s.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt, &u.DisplayName, &u.Phone, &u.IsBlocked); err != nil {
 		return nil, err
 	}
 	return &u, nil

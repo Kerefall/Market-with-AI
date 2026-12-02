@@ -1,10 +1,11 @@
 openapi: 3.0.3
 info:
   title: ShopAI API
-  version: 0.2.0
+  version: 0.3.0
   description: |
     Backend платформы интернет-магазинов с ИИ-помощником.
-    Покупатели работают без аккаунта (контакты хранятся в заказе). Роли: seller, admin.
+    Роли: buyer, seller, admin. Доступны аккаунты покупателей и гостевое оформление.
+    Свой магазин продавец выбирает заголовком X-Shop-ID.
     Авторизация: `Authorization: Bearer <token>` (токен выдаёт POST /api/auth/login).
     Демо-логины: seller `garden@shop.test` / `seller12345`, admin `admin@shop.test` / `admin12345`.
 servers:
@@ -22,15 +23,73 @@ components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
   responses:
-    BadRequest: { description: Некорректные данные, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-    Unauthorized: { description: Нет или неверный токен, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-    Forbidden: { description: Недостаточно прав, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-    NotFound: { description: Не найдено, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-    Conflict: { description: Конфликт состояния, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    BadRequest:
+      {
+        description: Некорректные данные,
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/Error" } },
+          },
+      }
+    Unauthorized:
+      {
+        description: Нет или неверный токен,
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/Error" } },
+          },
+      }
+    Forbidden:
+      {
+        description: Недостаточно прав,
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/Error" } },
+          },
+      }
+    NotFound:
+      {
+        description: Не найдено,
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/Error" } },
+          },
+      }
+    Conflict:
+      {
+        description: Конфликт состояния,
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/Error" } },
+          },
+      }
   parameters:
-    Id: { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
-    Number: { name: number, in: path, required: true, schema: { type: string }, example: ORD-DEMO-0001 }
-    Limit: { name: limit, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+    Id:
+      {
+        name: id,
+        in: path,
+        required: true,
+        schema: { type: integer, format: int64 },
+      }
+    Number:
+      {
+        name: number,
+        in: path,
+        required: true,
+        schema: { type: string },
+        example: ORD-DEMO-0001,
+      }
+    Limit:
+      {
+        name: limit,
+        in: query,
+        schema: { type: integer, default: 20, maximum: 100 },
+      }
     Offset: { name: offset, in: query, schema: { type: integer, default: 0 } }
   schemas:
     Error:
@@ -41,35 +100,79 @@ components:
       properties:
         id: { type: integer }
         email: { type: string }
-        role: { type: string, enum: [seller, admin] }
+        role: { type: string, enum: [buyer, seller, admin] }
+        display_name: { type: string }
+        phone: { type: string }
+        is_blocked: { type: boolean }
         created_at: { type: string, format: date-time }
     Shop:
       type: object
       properties:
+        phone: { type: string }
+        email: { type: string }
+        legal_form: { type: string }
+        legal_name: { type: string }
+        tax_id: { type: string }
+        address: { type: string }
+        bank_account: { type: string }
         id: { type: integer }
         owner_id: { type: integer }
         name: { type: string }
         logo_url: { type: string }
         description: { type: string }
         contacts: { type: string }
-        status: { type: string, enum: [pending, approved, rejected] }
+        status: { type: string, enum: [pending, approved, rejected, blocked] }
         created_at: { type: string, format: date-time }
     ShopInput:
       type: object
       properties:
+        phone: { type: string }
+        email: { type: string }
+        legal_form: { type: string }
+        legal_name: { type: string }
+        tax_id: { type: string }
+        address: { type: string }
+        bank_account: { type: string }
         name: { type: string }
         logo_url: { type: string }
         description: { type: string }
         contacts: { type: string }
     Attribute:
       type: object
-      properties: { name: { type: string }, value: { type: string } }
+      properties:
+        {
+          name: { type: string },
+          value: { type: string },
+          group: { type: string },
+        }
     Image:
       type: object
       properties: { url: { type: string }, sort_order: { type: integer } }
     Product:
       type: object
       properties:
+        sku: { type: string }
+        brand: { type: string }
+        details: { type: string }
+        tags: { type: string }
+        variants: { type: string }
+        variant_rows:
+          {
+            type: array,
+            items:
+              {
+                type: object,
+                properties:
+                  {
+                    id: { type: string },
+                    color: { type: string },
+                    size: { type: string },
+                    sku: { type: string },
+                    price: { type: number },
+                    stock: { type: integer },
+                  },
+              },
+          }
         id: { type: integer }
         shop_id: { type: integer }
         category_id: { type: integer, nullable: true }
@@ -77,28 +180,59 @@ components:
         description: { type: string }
         price: { type: number }
         stock: { type: integer }
-        status: { type: string, enum: [pending, published, rejected] }
+        status: { type: string, enum: [draft, pending, published, rejected] }
         is_hidden: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
-        images: { type: array, items: { $ref: '#/components/schemas/Image' } }
-        attributes: { type: array, items: { $ref: '#/components/schemas/Attribute' } }
+        images: { type: array, items: { $ref: "#/components/schemas/Image" } }
+        attributes:
+          { type: array, items: { $ref: "#/components/schemas/Attribute" } }
     ProductInput:
       type: object
       description: При PATCH передавайте только изменяемые поля. images/attributes, если переданы, заменяют список целиком (до 5 фото).
       properties:
+        status:
+          {
+            type: string,
+            enum: [draft, pending],
+            description: Публикация доступна только после модерации,
+          }
+        sku: { type: string }
+        brand: { type: string }
+        details: { type: string }
+        tags: { type: string }
+        variants: { type: string }
+        variant_rows:
+          {
+            type: array,
+            items:
+              {
+                type: object,
+                properties:
+                  {
+                    id: { type: string },
+                    color: { type: string },
+                    size: { type: string },
+                    sku: { type: string },
+                    price: { type: number },
+                    stock: { type: integer },
+                  },
+              },
+          }
         category_id: { type: integer, nullable: true }
         name: { type: string }
         description: { type: string }
         price: { type: number, minimum: 0 }
         stock: { type: integer, minimum: 0 }
         images: { type: array, maxItems: 5, items: { type: string } }
-        attributes: { type: array, items: { $ref: '#/components/schemas/Attribute' } }
+        attributes:
+          { type: array, items: { $ref: "#/components/schemas/Attribute" } }
     OrderItem:
       type: object
       properties:
         product_id: { type: integer }
         product_name: { type: string }
+        photo_url: { type: string }
         quantity: { type: integer }
         unit_price: { type: number }
     Order:
@@ -111,30 +245,57 @@ components:
         customer_phone: { type: string }
         customer_email: { type: string }
         delivery_address: { type: string }
+        delivery_method:
+          {
+            type: string,
+            enum: [courier, pickup, collection],
+            default: courier,
+          }
         total_amount: { type: number }
-        status: { type: string, enum: [new, assembling, shipped, delivered, cancelled] }
+        status:
+          {
+            type: string,
+            enum: [new, assembling, shipped, delivered, cancelled],
+          }
         payment_status: { type: string, enum: [unpaid, paid, failed] }
         created_at: { type: string, format: date-time }
-        items: { type: array, items: { $ref: '#/components/schemas/OrderItem' } }
+        items:
+          { type: array, items: { $ref: "#/components/schemas/OrderItem" } }
         history:
           type: array
           items:
             type: object
-            properties: { status: { type: string }, changed_at: { type: string, format: date-time } }
+            properties:
+              {
+                status: { type: string },
+                changed_at: { type: string, format: date-time },
+              }
     CreateOrder:
       type: object
-      required: [customer_name, customer_phone, customer_email, delivery_address, items]
+      required:
+        [customer_name, customer_phone, customer_email, delivery_address, items]
       properties:
+        request_id: { type: string, format: uuid, description: Повтор запроса с тем же идентификатором и данными возвращает ранее созданные заказы }
         customer_name: { type: string }
         customer_phone: { type: string }
         customer_email: { type: string }
         delivery_address: { type: string }
+        delivery_method:
+          {
+            type: string,
+            enum: [courier, pickup, collection],
+            default: courier,
+          }
         items:
           type: array
           items:
             type: object
             required: [product_id, quantity]
-            properties: { product_id: { type: integer }, quantity: { type: integer, minimum: 1 } }
+            properties:
+              {
+                product_id: { type: integer },
+                quantity: { type: integer, minimum: 1 },
+              }
     Analytics:
       type: object
       properties:
@@ -147,17 +308,53 @@ components:
           type: array
           items:
             type: object
-            properties: { product_id: { type: integer }, name: { type: string }, sold: { type: integer }, revenue: { type: number } }
+            properties:
+              {
+                product_id: { type: integer },
+                name: { type: string },
+                sold: { type: integer },
+                revenue: { type: number },
+              }
         by_day:
           type: array
           items:
             type: object
-            properties: { date: { type: string }, orders: { type: integer }, revenue: { type: number } }
+            properties:
+              {
+                date: { type: string },
+                orders: { type: integer },
+                revenue: { type: number },
+              }
+    PublicShop:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        description: { type: string }
+        logo_url: { type: string }
+        contacts: { type: string }
+        phone: { type: string }
+        email: { type: string }
+        address: { type: string }
+        status: { type: string }
+    StockMovement:
+      type: object
+      properties:
+        id: { type: integer }
+        product: { type: string }
+        delta: { type: integer }
+        kind:
+          {
+            type: string,
+            enum: [receipt, writeoff, reserve, return, adjustment],
+          }
+        note: { type: string }
+        date: { type: string, format: date-time }
 paths:
   /health:
     get:
       summary: Проверка сервера и БД
-      responses: { '200': { description: ok } }
+      responses: { "200": { description: ok } }
   /api/auth/register:
     post:
       tags: [Auth]
@@ -166,11 +363,28 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [email, password], properties: { email: { type: string }, password: { type: string, minLength: 8 } } }
+            schema:
+              {
+                type: object,
+                required: [email, password],
+                properties:
+                  {
+                    email: { type: string },
+                    password: { type: string, minLength: 8 },
+                  },
+              }
       responses:
-        '201': { description: Создан, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        "201":
+          {
+            description: Создан,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/User" } },
+              },
+          }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/auth/login:
     post:
       tags: [Auth]
@@ -179,178 +393,369 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [email, password], properties: { email: { type: string }, password: { type: string } } }
+            schema:
+              {
+                type: object,
+                required: [email, password],
+                properties:
+                  { email: { type: string }, password: { type: string } },
+              }
       responses:
-        '200':
+        "200":
           description: Успешный вход
           content:
             application/json:
-              schema: { type: object, properties: { token: { type: string }, user: { $ref: '#/components/schemas/User' } } }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+              schema:
+                {
+                  type: object,
+                  properties:
+                    {
+                      token: { type: string },
+                      user: { $ref: "#/components/schemas/User" },
+                    },
+                }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/me:
     get:
       tags: [Auth]
       summary: Текущий пользователь
       security: [{ bearerAuth: [] }]
       responses:
-        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+        "200":
+          {
+            description: ok,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/User" } },
+              },
+          }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/shop:
     get:
       tags: [Shop]
       summary: Мой магазин (seller)
       security: [{ bearerAuth: [] }]
       responses:
-        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Shop' } } } }
-        '404': { $ref: '#/components/responses/NotFound' }
+        "200":
+          {
+            description: ok,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/Shop" } },
+              },
+          }
+        "404": { $ref: "#/components/responses/NotFound" }
     post:
       tags: [Shop]
       summary: Создать магазин (один на селлера, статус pending до модерации)
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
-        content: { application/json: { schema: { $ref: '#/components/schemas/ShopInput' } } }
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/ShopInput" } },
+          }
       responses:
-        '201': { description: Создан, content: { application/json: { schema: { $ref: '#/components/schemas/Shop' } } } }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        "201":
+          {
+            description: Создан,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/Shop" } },
+              },
+          }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
     patch:
       tags: [Shop]
       summary: Изменить профиль магазина
       security: [{ bearerAuth: [] }]
       requestBody:
-        content: { application/json: { schema: { $ref: '#/components/schemas/ShopInput' } } }
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/ShopInput" } },
+          }
       responses:
-        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Shop' } } } }
-        '409': { $ref: '#/components/responses/Conflict' }
+        "200":
+          {
+            description: ok,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/Shop" } },
+              },
+          }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/seller/products:
     get:
       tags: [Seller products]
       summary: Товары моего магазина
       security: [{ bearerAuth: [] }]
       parameters:
-        - { name: status, in: query, schema: { type: string, enum: [pending, published, rejected] } }
-        - { $ref: '#/components/parameters/Limit' }
-        - { $ref: '#/components/parameters/Offset' }
+        - {
+            name: status,
+            in: query,
+            schema: { type: string, enum: [pending, published, rejected] },
+          }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
       responses:
-        '200':
+        "200":
           description: ok
           content:
             application/json:
-              schema: { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/Product' } }, limit: { type: integer }, offset: { type: integer } } }
+              schema:
+                {
+                  type: object,
+                  properties:
+                    {
+                      items:
+                        {
+                          type: array,
+                          items: { $ref: "#/components/schemas/Product" },
+                        },
+                      limit: { type: integer },
+                      offset: { type: integer },
+                    },
+                }
     post:
       tags: [Seller products]
       summary: Создать товар (статус pending, уходит на модерацию)
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
-        content: { application/json: { schema: { $ref: '#/components/schemas/ProductInput' } } }
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/ProductInput" } },
+          }
       responses:
-        '201': { description: Создан, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        "201":
+          {
+            description: Создан,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/Product" } },
+              },
+          }
+        "400": { $ref: "#/components/responses/BadRequest" }
   /api/seller/products/{id}:
-    parameters: [{ $ref: '#/components/parameters/Id' }]
+    parameters: [{ $ref: "#/components/parameters/Id" }]
     get:
       tags: [Seller products]
       summary: Товар моего магазина
       security: [{ bearerAuth: [] }]
       responses:
-        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
-        '404': { $ref: '#/components/responses/NotFound' }
+        "200":
+          {
+            description: ok,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/Product" } },
+              },
+          }
+        "404": { $ref: "#/components/responses/NotFound" }
     patch:
       tags: [Seller products]
       summary: Редактировать товар (частичное обновление)
       security: [{ bearerAuth: [] }]
       requestBody:
-        content: { application/json: { schema: { $ref: '#/components/schemas/ProductInput' } } }
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/ProductInput" } },
+          }
       responses:
-        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '404': { $ref: '#/components/responses/NotFound' }
+        "200":
+          {
+            description: ok,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/Product" } },
+              },
+          }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
     delete:
       tags: [Seller products]
       summary: Удалить товар ("мягкое" удаление)
       security: [{ bearerAuth: [] }]
       responses:
-        '204': { description: Удалён }
-        '404': { $ref: '#/components/responses/NotFound' }
+        "204": { description: Удалён }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/seller/products/{id}/hide:
     post:
       tags: [Seller products]
       summary: Скрыть товар из каталога
       security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: '#/components/parameters/Id' }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
       responses:
-        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
+        "200":
+          {
+            description: ok,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/Product" } },
+              },
+          }
   /api/seller/products/{id}/show:
     post:
       tags: [Seller products]
       summary: Снова показать товар в каталоге
       security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: '#/components/parameters/Id' }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
       responses:
-        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
+        "200":
+          {
+            description: ok,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/Product" } },
+              },
+          }
   /api/seller/products/{id}/stock:
     patch:
       tags: [Seller products]
       summary: Изменить остаток (при 0 товар пропадает из каталога)
       security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: '#/components/parameters/Id' }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [stock], properties: { stock: { type: integer, minimum: 0 } } }
+            schema:
+              {
+                type: object,
+                required: [stock],
+                properties: { stock: { type: integer, minimum: 0 } },
+              }
       responses:
-        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        "200":
+          {
+            description: ok,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/Product" } },
+              },
+          }
+        "400": { $ref: "#/components/responses/BadRequest" }
   /api/seller/orders:
     get:
       tags: [Seller orders]
       summary: Заказы моего магазина
       security: [{ bearerAuth: [] }]
       parameters:
-        - { name: status, in: query, schema: { type: string, enum: [new, assembling, shipped, delivered, cancelled] } }
-        - { $ref: '#/components/parameters/Limit' }
-        - { $ref: '#/components/parameters/Offset' }
+        - {
+            name: status,
+            in: query,
+            schema:
+              {
+                type: string,
+                enum: [new, assembling, shipped, delivered, cancelled],
+              },
+          }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
       responses:
-        '200':
+        "200":
           description: ok
           content:
             application/json:
-              schema: { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/Order' } } } }
+              schema:
+                {
+                  type: object,
+                  properties:
+                    {
+                      items:
+                        {
+                          type: array,
+                          items: { $ref: "#/components/schemas/Order" },
+                        },
+                    },
+                }
   /api/seller/orders/{id}:
     get:
       tags: [Seller orders]
       summary: Заказ с позициями и историей статусов
       security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: '#/components/parameters/Id' }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
       responses:
-        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
-        '404': { $ref: '#/components/responses/NotFound' }
+        "200":
+          {
+            description: ok,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/Order" } },
+              },
+          }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/seller/orders/{id}/status:
     patch:
       tags: [Seller orders]
       summary: "Сменить статус: new → assembling → shipped → delivered; cancelled из new/assembling (остатки возвращаются)"
       security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: '#/components/parameters/Id' }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [status], properties: { status: { type: string, enum: [assembling, shipped, delivered, cancelled] } } }
+            schema:
+              {
+                type: object,
+                required: [status],
+                properties:
+                  {
+                    status:
+                      {
+                        type: string,
+                        enum: [assembling, shipped, delivered, cancelled],
+                      },
+                  },
+              }
       responses:
-        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
-        '409': { $ref: '#/components/responses/Conflict' }
+        "200":
+          {
+            description: ok,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/Order" } },
+              },
+          }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/seller/analytics:
     get:
       tags: [Seller orders]
       summary: Простая аналитика (выручка, заказы, средний чек, топ товаров, динамика по дням)
       security: [{ bearerAuth: [] }]
       parameters:
-        - { name: days, in: query, schema: { type: integer, default: 30, maximum: 365 } }
+        - {
+            name: days,
+            in: query,
+            schema: { type: integer, default: 30, maximum: 365 },
+          }
       responses:
-        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Analytics' } } } }
+        "200":
+          {
+            description: ok,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/Analytics" } },
+              },
+          }
   /api/ai/description:
     post:
       tags: [AI]
@@ -366,16 +771,29 @@ paths:
                 product_id: { type: integer }
                 name: { type: string }
                 category_id: { type: integer }
-                attributes: { type: array, items: { $ref: '#/components/schemas/Attribute' } }
+                attributes:
+                  {
+                    type: array,
+                    items: { $ref: "#/components/schemas/Attribute" },
+                  }
                 keywords: { type: array, items: { type: string } }
                 tone: { type: string, example: дружелюбный }
       responses:
-        '200':
+        "200":
           description: ok
           content:
             application/json:
-              schema: { type: object, properties: { description: { type: string }, provider: { type: string, description: 'mock = демо-режим' } } }
-        '502': { description: Ошибка ИИ-провайдера }
+              schema:
+                {
+                  type: object,
+                  properties:
+                    {
+                      description: { type: string },
+                      provider:
+                        { type: string, description: "mock = демо-режим" },
+                    },
+                }
+        "502": { description: Ошибка ИИ-провайдера }
   /api/ai/price:
     post:
       tags: [AI]
@@ -393,7 +811,7 @@ paths:
                 category_id: { type: integer }
                 description: { type: string }
       responses:
-        '200':
+        "200":
           description: ok
           content:
             application/json:
@@ -410,25 +828,50 @@ paths:
   /api/catalog/products:
     get:
       tags: [Catalog]
-      summary: Каталог для покупателя (только опубликованные, нескрытые, с остатком > 0)
+      summary: Каталог для покупателя (опубликованные и нескрытые товары одобренного магазина)
       parameters:
-        - { name: q, in: query, schema: { type: string }, description: Поиск по названию и описанию }
-        - { name: category_id, in: query, schema: { type: integer }, description: Включая подкатегории }
+        - {
+            name: q,
+            in: query,
+            schema: { type: string },
+            description: Поиск по названию и описанию,
+          }
+        - {
+            name: category_id,
+            in: query,
+            schema: { type: integer },
+            description: Включая подкатегории,
+          }
         - { name: shop_id, in: query, schema: { type: integer } }
+        - {
+            name: in_stock,
+            in: query,
+            schema:
+              { type: string, enum: [available, all], default: available },
+            description: all включает товары с нулевым остатком,
+          }
         - { name: min_price, in: query, schema: { type: number } }
         - { name: max_price, in: query, schema: { type: number } }
-        - { name: sort, in: query, schema: { type: string, enum: [new, price_asc, price_desc] } }
-        - { $ref: '#/components/parameters/Limit' }
-        - { $ref: '#/components/parameters/Offset' }
+        - {
+            name: sort,
+            in: query,
+            schema: { type: string, enum: [new, price_asc, price_desc] },
+          }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
       responses:
-        '200':
+        "200":
           description: ok
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  items: { type: array, items: { $ref: '#/components/schemas/Product' } }
+                  items:
+                    {
+                      type: array,
+                      items: { $ref: "#/components/schemas/Product" },
+                    }
                   total: { type: integer }
                   limit: { type: integer }
                   offset: { type: integer }
@@ -436,139 +879,221 @@ paths:
     get:
       tags: [Catalog]
       summary: Карточка товара
-      parameters: [{ $ref: '#/components/parameters/Id' }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
       responses:
-        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
-        '404': { $ref: '#/components/responses/NotFound' }
+        "200":
+          {
+            description: ok,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/Product" } },
+              },
+          }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/catalog/categories:
     get:
       tags: [Catalog]
       summary: Дерево категорий (плоский список с parent_id)
       responses:
-        '200':
+        "200":
           description: ok
           content:
             application/json:
               schema:
                 type: array
-                items: { type: object, properties: { id: { type: integer }, name: { type: string }, parent_id: { type: integer, nullable: true } } }
+                items:
+                  {
+                    type: object,
+                    properties:
+                      {
+                        id: { type: integer },
+                        name: { type: string },
+                        parent_id: { type: integer, nullable: true },
+                      },
+                  }
   /api/catalog/shops/{id}:
     get:
       tags: [Catalog]
       summary: Страница магазина (только одобренные)
-      parameters: [{ $ref: '#/components/parameters/Id' }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
       responses:
-        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Shop' } } } }
-        '404': { $ref: '#/components/responses/NotFound' }
+        "200":
+          {
+            description: ok,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/PublicShop" } },
+              },
+          }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/orders:
     post:
       tags: [Orders (buyer)]
       summary: Оформить заказ без аккаунта (корзина из нескольких магазинов делится на несколько заказов)
       requestBody:
         required: true
-        content: { application/json: { schema: { $ref: '#/components/schemas/CreateOrder' } } }
+        content:
+          {
+            application/json:
+              { schema: { $ref: "#/components/schemas/CreateOrder" } },
+          }
       responses:
-        '201':
+        "201":
           description: Созданы заказы
           content:
             application/json:
-              schema: { type: object, properties: { orders: { type: array, items: { $ref: '#/components/schemas/Order' } } } }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '409': { $ref: '#/components/responses/Conflict' }
+              schema:
+                {
+                  type: object,
+                  properties:
+                    {
+                      orders:
+                        {
+                          type: array,
+                          items: { $ref: "#/components/schemas/Order" },
+                        },
+                    },
+                }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/orders/{number}:
     get:
       tags: [Orders (buyer)]
       summary: Статус заказа по номеру и email
       parameters:
-        - { $ref: '#/components/parameters/Number' }
+        - { $ref: "#/components/parameters/Number" }
         - { name: email, in: query, required: true, schema: { type: string } }
       responses:
-        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
-        '404': { $ref: '#/components/responses/NotFound' }
-  /api/orders/{number}/pay:
-    post:
-      tags: [Orders (buyer)]
-      summary: Тестовая оплата без реальных денег (simulate=failure имитирует отказ). Отключена, если заданы ключи CloudPayments
-      parameters: [{ $ref: '#/components/parameters/Number' }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [email]
-              properties: { email: { type: string }, simulate: { type: string, enum: [success, failure], default: success } }
-      responses:
-        '200':
-          description: Результат оплаты
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  payment_id: { type: integer }
-                  amount: { type: number }
-                  payment_status: { type: string, enum: [paid, failed] }
-                  result: { type: string, enum: [success, failed] }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        "200":
+          {
+            description: ok,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/Order" } },
+              },
+          }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/admin/users:
     get:
       tags: [Admin]
       summary: Пользователи
       security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Offset' }]
+      parameters:
+        [
+          { $ref: "#/components/parameters/Limit" },
+          { $ref: "#/components/parameters/Offset" },
+        ]
       responses:
-        '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/User' } } } } }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        "200":
+          {
+            description: ok,
+            content:
+              {
+                application/json:
+                  {
+                    schema:
+                      {
+                        type: array,
+                        items: { $ref: "#/components/schemas/User" },
+                      },
+                  },
+              },
+          }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/admin/moderation/shops:
     get:
       tags: [Admin]
       summary: Магазины по статусу (по умолчанию pending)
       security: [{ bearerAuth: [] }]
       parameters:
-        - { name: status, in: query, schema: { type: string, default: pending } }
+        - {
+            name: status,
+            in: query,
+            schema: { type: string, default: pending },
+          }
       responses:
-        '200': { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Shop' } } } } }
+        "200":
+          {
+            description: ok,
+            content:
+              {
+                application/json:
+                  {
+                    schema:
+                      {
+                        type: array,
+                        items: { $ref: "#/components/schemas/Shop" },
+                      },
+                  },
+              },
+          }
   /api/admin/moderation/products:
     get:
       tags: [Admin]
       summary: Товары по статусу (по умолчанию pending)
       security: [{ bearerAuth: [] }]
       parameters:
-        - { name: status, in: query, schema: { type: string, default: pending } }
+        - {
+            name: status,
+            in: query,
+            schema: { type: string, default: pending },
+          }
       responses:
-        '200': { description: ok }
+        "200": { description: ok }
   /api/admin/shops/{id}/moderate:
     post:
       tags: [Admin]
       summary: Решение по магазину
       security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: '#/components/parameters/Id' }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [decision], properties: { decision: { type: string, enum: [approved, rejected] }, reason: { type: string, description: Обязательна при rejected } } }
+            schema:
+              {
+                type: object,
+                required: [decision],
+                properties:
+                  {
+                    decision: { type: string, enum: [approved, rejected] },
+                    reason:
+                      { type: string, description: Обязательна при rejected },
+                  },
+              }
       responses:
-        '200': { description: ok }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '404': { $ref: '#/components/responses/NotFound' }
+        "200": { description: ok }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/admin/products/{id}/moderate:
     post:
       tags: [Admin]
       summary: Решение по карточке товара
       security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: '#/components/parameters/Id' }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [decision], properties: { decision: { type: string, enum: [published, rejected] }, reason: { type: string, description: Обязательна при rejected } } }
+            schema:
+              {
+                type: object,
+                required: [decision],
+                properties:
+                  {
+                    decision: { type: string, enum: [published, rejected] },
+                    reason:
+                      { type: string, description: Обязательна при rejected },
+                  },
+              }
       responses:
-        '200': { description: ok }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '404': { $ref: '#/components/responses/NotFound' }
+        "200": { description: ok }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/admin/categories:
     post:
       tags: [Admin]
@@ -578,10 +1103,105 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [name], properties: { name: { type: string }, parent_id: { type: integer, nullable: true } } }
+            schema:
+              {
+                type: object,
+                required: [name],
+                properties:
+                  {
+                    name: { type: string },
+                    parent_id: { type: integer, nullable: true },
+                  },
+              }
       responses:
-        '201': { description: Создана }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        "201": { description: Создана }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /api/uploads:
+    post:
+      tags: [Seller products]
+      summary: Загрузить фото PNG, JPEG или WebP до 8 МБ
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties: { file: { type: string, format: binary } }
+      responses:
+        "201":
+          description: Ссылка на загруженное фото
+          content:
+            application/json:
+              schema: { type: object, properties: { url: { type: string } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /api/uploads/{name}:
+    get:
+      tags: [Catalog]
+      summary: Получить загруженное фото
+      parameters:
+        [{ name: name, in: path, required: true, schema: { type: string } }]
+      responses:
+        {
+          "200": { description: Изображение },
+          "404": { description: Файл не найден },
+        }
+  /api/seller/stock-movements:
+    get:
+      tags: [Seller products]
+      summary: Журнал операций с остатками
+      security: [{ bearerAuth: [] }]
+      parameters:
+        [
+          { $ref: "#/components/parameters/Limit" },
+          { $ref: "#/components/parameters/Offset" },
+        ]
+      responses:
+        "200":
+          description: Операции по убыванию даты
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    {
+                      type: array,
+                      items: { $ref: "#/components/schemas/StockMovement" },
+                    }
+                  limit: { type: integer }
+                  offset: { type: integer }
+  /api/seller/products/{id}/stock-movements:
+    post:
+      tags: [Seller products]
+      summary: Атомарный приход или списание товара
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quantity, kind]
+              properties:
+                quantity: { type: integer, minimum: 1, maximum: 1000000 }
+                kind: { type: string, enum: [receipt, writeoff] }
+                note: { type: string }
+      responses:
+        "200":
+          {
+            description: Обновлённый товар,
+            content:
+              {
+                application/json:
+                  { schema: { $ref: "#/components/schemas/Product" } },
+              },
+          }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/orders/{number}/payment-intent:
     get:
       tags: [Orders (buyer)]
@@ -590,10 +1210,10 @@ paths:
         Работает, только если на сервере заданы ключи CloudPayments (иначе 503).
         Сумму берёт из БД. Ответ передаётся в `new cp.CloudPayments().start(...)` как есть.
       parameters:
-        - { $ref: '#/components/parameters/Number' }
+        - { $ref: "#/components/parameters/Number" }
         - { name: email, in: query, required: true, schema: { type: string } }
       responses:
-        '200':
+        "200":
           description: Параметры виджета
           content:
             application/json:
@@ -608,25 +1228,283 @@ paths:
                   description: { type: string }
                   receiptEmail: { type: string }
                   userInfo: { type: object }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
-        '503': { description: Онлайн-оплата не настроена }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "502": { description: Платёжный сервис недоступен }
+        "503": { description: Онлайн-оплата не настроена }
   /api/payments/cloudpayments/check:
     post:
       tags: [Orders (buyer)]
       summary: "Webhook CloudPayments: Check (для CloudPayments, не для фронтенда)"
-      description: Подпись проверяется по заголовку X-Content-HMAC. Ответ {"code":0} разрешает платёж.
+      description: Подпись проверяется по заголовку Content-HMAC или X-Content-HMAC. Ответ {"code":0} разрешает платёж.
       responses:
-        '200': { description: 'code: 0 — ок, 10 — заказ не найден, 12 — неверная сумма, 13 — платёж не может быть принят' }
+        "200":
+          {
+            description: "code: 0 — ок, 10 — заказ не найден, 12 — неверная сумма, 13 — платёж не может быть принят",
+          }
   /api/payments/cloudpayments/pay:
     post:
       tags: [Orders (buyer)]
       summary: "Webhook CloudPayments: Pay (платёж прошёл, заказ становится paid)"
       responses:
-        '200': { description: 'code: 0' }
+        "200": { description: "code: 0" }
   /api/payments/cloudpayments/fail:
     post:
       tags: [Orders (buyer)]
       summary: "Webhook CloudPayments: Fail (платёж отклонён)"
       responses:
-        '200': { description: 'code: 0' }
+        "200": { description: "code: 0" }
+
+  /api/payments/config:
+    get:
+      tags: [Orders (buyer)]
+      summary: Режим оплаты для клиентской формы
+      responses:
+        "200":
+          description: Доступный способ оплаты без секретных настроек
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  provider: { type: string, enum: [cloudpayments] }
+                  enabled: { type: boolean }
+                  demo: { type: boolean, description: Явно включённый режим учебного стенда с публичным виджетом }
+
+  /api/shops:
+    get:
+      summary: Список своих магазинов
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Успешно }
+
+  /api/buyer/addresses:
+    get:
+      summary: Адреса покупателя
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Успешно }
+    post:
+      summary: Сохранить адрес
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Успешно }
+
+  /api/buyer/addresses/{id}:
+    delete:
+      summary: Удалить свой адрес
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "204": { description: Успешно }
+
+  /api/buyer/favorites:
+    get:
+      summary: Избранное покупателя
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Успешно }
+
+  /api/buyer/favorites/{id}:
+    post:
+      summary: Добавить в избранное
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Успешно }
+    delete:
+      summary: Убрать из избранного
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "204": { description: Успешно }
+
+  /api/buyer/orders:
+    get:
+      summary: Заказы текущего покупателя
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Успешно }
+
+  /api/buyer/orders/{number}/cancel:
+    post:
+      summary: Отменить свой неоплаченный заказ
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Number" }]
+      responses:
+        "200": { description: Успешно }
+
+  /api/seller/promotions:
+    get:
+      summary: Промокоды своего магазина
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Успешно }
+    post:
+      summary: Создать промокод
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Успешно }
+
+  /api/seller/promotions/{id}:
+    patch:
+      summary: Изменить промокод
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Успешно }
+    delete:
+      summary: Удалить промокод
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "204": { description: Успешно }
+
+  /api/ai/chat:
+    post:
+      summary: Отправить сообщение Люсе
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Успешно }
+
+  /api/ai/photo:
+    post:
+      summary: Подготовить карточку по фото
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Успешно }
+
+  /api/ai/conversations:
+    get:
+      summary: История своих диалогов
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Успешно }
+
+  /api/ai/conversations/{id}/messages:
+    get:
+      summary: Сообщения диалога
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Успешно }
+
+  /api/ai/conversations/{id}:
+    delete:
+      summary: Удалить свой диалог
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "204": { description: Успешно }
+
+  /api/admin/products:
+    get:
+      summary: Товары для администратора
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Успешно }
+
+  /api/admin/shops:
+    get:
+      summary: Магазины для администратора
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Успешно }
+
+  /api/admin/reviews:
+    get:
+      summary: Отзывы для администратора
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Успешно }
+
+  /api/admin/users/{id}:
+    patch:
+      summary: Изменить доступ пользователя
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Успешно }
+
+  /api/admin/shops/{id}/status:
+    patch:
+      summary: Изменить статус магазина
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Успешно }
+
+  /api/admin/reviews/{id}:
+    patch:
+      summary: Модерация отзыва
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Успешно }
+
+  /api/admin/assistant-settings:
+    get:
+      summary: Настройки Люси
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Успешно }
+    patch:
+      summary: Сохранить настройки Люси
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Успешно }
+
+  /api/orders/{number}/payment/verify:
+    post:
+      tags: [Orders (buyer)]
+      summary: Сверка транзакции с API CloudPayments
+      parameters: [{ $ref: '#/components/parameters/Number' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+                transaction_id: { type: string, description: При отсутствии платёж ищется по номеру заказа }
+      responses:
+        '200':
+          description: Проверенный статус оплаты
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  payment_status: { type: string, enum: [unpaid, paid, failed] }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: Транзакция не соответствует заказу }
+        '502': { description: Платёжный сервис недоступен }
+        '503': { description: Онлайн-оплата не настроена }
+
+  /api/orders/{number}/payment/demo-complete:
+    post:
+      tags: [Orders (buyer)]
+      summary: Сохранить результат публичного виджета на учебном стенде
+      description: |
+        Доступен только при CLOUDPAYMENTS_PUBLIC_DEMO=true и отсутствии ключей собственного терминала.
+        Записывает provider=cloudpayments_demo. Реальное списание не подтверждает.
+        В рабочем режиме маршрут отсутствует. Повторный запрос не создаёт дополнительный платёж.
+      parameters: [{ $ref: '#/components/parameters/Number' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, transaction_id]
+              properties:
+                email: { type: string, format: email }
+                transaction_id: { type: string }
+      responses:
+        '200': { description: Заказ отмечен оплаченным на учебном стенде }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }

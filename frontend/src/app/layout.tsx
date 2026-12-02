@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./market-font.css";
 
 export const metadata: Metadata = {
   title: "Маркетплейс с ИИ-помощником",

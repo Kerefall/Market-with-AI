@@ -13,13 +13,17 @@ import (
 	"shopai/internal/ai"
 	"shopai/internal/analytics"
 	"shopai/internal/auth"
+	"shopai/internal/buyer"
 	"shopai/internal/catalog"
 	"shopai/internal/config"
 	"shopai/internal/docs"
 	"shopai/internal/httpx"
 	"shopai/internal/order"
 	"shopai/internal/payment"
+	"shopai/internal/promotion"
+	"shopai/internal/review"
 	"shopai/internal/shop"
+	"shopai/internal/upload"
 	"shopai/internal/user"
 )
 
@@ -29,12 +33,17 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 
 	userH := user.NewHandler(user.NewService(user.NewRepository(pool), cfg.JWTSecret))
 	shopH := shop.NewHandler(pool)
+	uploadH := upload.NewHandler()
 	catalogH := catalog.NewHandler(pool)
 	orderH := order.NewHandler(pool)
 	payH := payment.NewHandler(pool, cfg.CPPublicID, cfg.CPAPISecret)
+	payH.EnablePublicDemo(cfg.CPPublicDemo)
 	aiH := ai.NewHandler(pool, ai.NewClient(cfg.LLMURL, cfg.LLMKey, cfg.LLMModel))
 	analyticsH := analytics.NewHandler(pool)
 	adminH := admin.NewHandler(pool)
+	buyerH := buyer.NewHandler(pool)
+	reviewH := review.NewHandler(pool)
+	promotionH := promotion.NewHandler(pool)
 
 	r.Get("/health", func(w http.ResponseWriter, req *http.Request) {
 		ctx, cancel := context.WithTimeout(req.Context(), 2*time.Second)
@@ -58,39 +67,56 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 
 	r.Route("/api", func(r chi.Router) {
 		// --- Публичные методы (покупатель без аккаунта) ---
+		r.Get("/uploads/{name}", uploadH.Get)
 		r.Post("/auth/register", userH.Register)
 		r.Post("/auth/login", userH.Login)
 
 		r.Get("/catalog/products", catalogH.PublicList)
 		r.Get("/catalog/products/{id}", catalogH.PublicGet)
 		r.Get("/catalog/categories", catalogH.Categories)
+		r.Post("/catalog/events", analyticsH.Event)
 		r.Get("/catalog/shops/{id}", shopH.Public)
 
-		r.Post("/orders", orderH.Create)
+		r.Get("/payments/config", payH.Config)
+		r.With(auth.Optional(cfg.JWTSecret), auth.ValidateUser(pool)).Post("/orders", orderH.Create)
+		r.With(auth.Optional(cfg.JWTSecret), auth.ValidateUser(pool)).Get("/catalog/products/{id}/reviews", reviewH.List)
+		r.Post("/promotions/quote", promotionH.Quote)
 		r.Get("/orders/{number}", orderH.Track)
 
-		// Оплата. Если заданы ключи CloudPayments, работает реальная оплата через виджет,
-		// а тестовая имитация отключается (иначе заказ можно было бы «оплатить» бесплатно).
-		if cfg.CPPublicID != "" && cfg.CPAPISecret != "" {
-			r.Get("/orders/{number}/payment-intent", payH.Intent)
-			r.Post("/payments/cloudpayments/check", payH.Check)
-			r.Post("/payments/cloudpayments/pay", payH.Pay)
-			r.Post("/payments/cloudpayments/fail", payH.Fail)
-		} else {
-			r.Post("/orders/{number}/pay", orderH.Pay)
+		r.Get("/orders/{number}/payment-intent", payH.Intent)
+		r.Post("/orders/{number}/payment/verify", payH.Verify)
+		if payH.PublicDemoEnabled() {
+			r.Post("/orders/{number}/payment/demo-complete", payH.DemoComplete)
 		}
+		r.Post("/payments/cloudpayments/check", payH.Check)
+		r.Post("/payments/cloudpayments/pay", payH.Pay)
+		r.Post("/payments/cloudpayments/fail", payH.Fail)
 
 		// --- Авторизованные ---
 		r.Group(func(r chi.Router) {
-			r.Use(auth.Authenticate(cfg.JWTSecret))
+			r.Use(auth.Authenticate(cfg.JWTSecret), auth.ValidateUser(pool))
 			r.Get("/me", userH.Me)
+			r.Patch("/me", userH.UpdateMe)
+			r.Get("/buyer/addresses", buyerH.Addresses)
+			r.Post("/buyer/addresses", buyerH.Addresses)
+			r.Delete("/buyer/addresses/{id}", buyerH.DeleteAddress)
+			r.Get("/buyer/favorites", buyerH.Favorites)
+			r.Post("/buyer/favorites/{id}", buyerH.Favorites)
+			r.Delete("/buyer/favorites/{id}", buyerH.Favorites)
+			r.Get("/buyer/orders", orderH.Mine)
+			r.Post("/buyer/orders/{number}/cancel", orderH.CancelMine)
+			r.Post("/catalog/products/{id}/reviews", reviewH.Save)
 
 			// Селлер
 			r.Group(func(r chi.Router) {
 				r.Use(auth.RequireRole("seller"))
 
+				r.Post("/uploads", uploadH.Create)
+				r.Get("/seller/stock-movements", catalogH.Movements)
+				r.Post("/seller/products/{id}/stock-movements", catalogH.AdjustStock)
 				r.Post("/shop", shopH.Create)
 				r.Get("/shop", shopH.GetMine)
+				r.Get("/shops", shopH.ListMine)
 				r.Patch("/shop", shopH.Update)
 
 				r.Get("/seller/products", catalogH.List)
@@ -108,8 +134,17 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 
 				r.Get("/seller/analytics", analyticsH.Get)
 
-				r.Post("/ai/description", aiH.Description)
-				r.Post("/ai/price", aiH.Price)
+				r.With(aiH.Quota).Post("/ai/description", aiH.Description)
+				r.With(aiH.Quota).Post("/ai/price", aiH.Price)
+				r.With(aiH.Quota).Post("/ai/photo", aiH.Photo)
+				r.Get("/ai/conversations", aiH.Conversations)
+				r.Delete("/ai/conversations/{id}", aiH.Conversations)
+				r.Get("/ai/conversations/{id}/messages", aiH.Messages)
+				r.Post("/ai/chat", aiH.Chat)
+				r.Get("/seller/promotions", promotionH.List)
+				r.Post("/seller/promotions", promotionH.Save)
+				r.Patch("/seller/promotions/{id}", promotionH.Save)
+				r.Delete("/seller/promotions/{id}", promotionH.Delete)
 			})
 
 			// Администратор
@@ -117,6 +152,14 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 				r.Use(auth.RequireRole("admin"))
 
 				r.Get("/admin/users", userH.AdminList)
+				r.Patch("/admin/users/{id}", userH.AdminUpdate)
+				r.Get("/admin/products", adminH.Products)
+				r.Get("/admin/shops", adminH.Shops)
+				r.Patch("/admin/shops/{id}/status", adminH.ShopStatus)
+				r.Get("/admin/reviews", reviewH.AdminList)
+				r.Patch("/admin/reviews/{id}", reviewH.Moderate)
+				r.Get("/admin/assistant-settings", adminH.AssistantSettings)
+				r.Patch("/admin/assistant-settings", adminH.AssistantSettings)
 				r.Get("/admin/moderation/shops", adminH.ShopsByStatus)
 				r.Get("/admin/moderation/products", adminH.ProductsByStatus)
 				r.Post("/admin/shops/{id}/moderate", adminH.ModerateShop)

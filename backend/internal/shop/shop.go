@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,14 @@ import (
 var ErrNoShop = errors.New("seller has no shop")
 
 type Shop struct {
+	Phone       string `json:"phone"`
+	Email       string `json:"email"`
+	LegalForm   string `json:"legal_form"`
+	LegalName   string `json:"legal_name"`
+	TaxID       string `json:"tax_id"`
+	Address     string `json:"address"`
+	BankAccount string `json:"bank_account"`
+
 	ID          int64     `json:"id"`
 	OwnerID     int64     `json:"owner_id"`
 	Name        string    `json:"name"`
@@ -27,13 +36,13 @@ type Shop struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-const Cols = "id, owner_id, name, logo_url, description, contacts, status, created_at"
+const Cols = "id, owner_id, name, logo_url, description, contacts, status, created_at, phone, email, legal_form, legal_name, tax_id, address, bank_account"
 
 type scanner interface{ Scan(dest ...any) error }
 
 func Scan(s scanner) (*Shop, error) {
 	var sh Shop
-	if err := s.Scan(&sh.ID, &sh.OwnerID, &sh.Name, &sh.LogoURL, &sh.Description, &sh.Contacts, &sh.Status, &sh.CreatedAt); err != nil {
+	if err := s.Scan(&sh.ID, &sh.OwnerID, &sh.Name, &sh.LogoURL, &sh.Description, &sh.Contacts, &sh.Status, &sh.CreatedAt, &sh.Phone, &sh.Email, &sh.LegalForm, &sh.LegalName, &sh.TaxID, &sh.Address, &sh.BankAccount); err != nil {
 		return nil, err
 	}
 	return &sh, nil
@@ -41,7 +50,7 @@ func Scan(s scanner) (*Shop, error) {
 
 func ShopIDByOwner(ctx context.Context, pool *pgxpool.Pool, ownerID int64) (int64, error) {
 	var id int64
-	err := pool.QueryRow(ctx, "SELECT id FROM shops WHERE owner_id = $1", ownerID).Scan(&id)
+	err := pool.QueryRow(ctx, "SELECT id FROM shops WHERE owner_id = $1 ORDER BY id LIMIT 1", ownerID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrNoShop
 	}
@@ -57,6 +66,18 @@ func SellerShopID(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool) (i
 		return 0, false
 	}
 	id, err := ShopIDByOwner(r.Context(), pool, claims.UserID)
+	if raw := r.Header.Get("X-Shop-ID"); raw != "" {
+		selected, parseErr := strconv.ParseInt(raw, 10, 64)
+		if parseErr != nil || selected < 1 {
+			httpx.Error(w, 403, "shop access denied")
+			return 0, false
+		}
+		err = pool.QueryRow(r.Context(), "SELECT id FROM shops WHERE id=$1 AND owner_id=$2", selected, claims.UserID).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			httpx.Error(w, 403, "shop access denied")
+			return 0, false
+		}
+	}
 	if errors.Is(err, ErrNoShop) {
 		httpx.Error(w, http.StatusConflict, "create a shop first")
 		return 0, false
@@ -75,6 +96,13 @@ func NewHandler(pool *pgxpool.Pool) *Handler { return &Handler{pool: pool} }
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	claims := auth.FromContext(r.Context())
 	var in struct {
+		Phone       string `json:"phone"`
+		Email       string `json:"email"`
+		LegalForm   string `json:"legal_form"`
+		LegalName   string `json:"legal_name"`
+		TaxID       string `json:"tax_id"`
+		Address     string `json:"address"`
+		BankAccount string `json:"bank_account"`
 		Name        string `json:"name"`
 		LogoURL     string `json:"logo_url"`
 		Description string `json:"description"`
@@ -89,9 +117,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sh, err := Scan(h.pool.QueryRow(r.Context(),
-		`INSERT INTO shops (owner_id, name, logo_url, description, contacts)
-		 VALUES ($1, $2, $3, $4, $5) RETURNING `+Cols,
-		claims.UserID, in.Name, in.LogoURL, in.Description, in.Contacts))
+		`INSERT INTO shops (owner_id, name, logo_url, description, contacts, phone, email, legal_form, legal_name, tax_id, address, bank_account)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING `+Cols,
+		claims.UserID, in.Name, in.LogoURL, in.Description, in.Contacts, in.Phone, in.Email, in.LegalForm, in.LegalName, in.TaxID, in.Address, in.BankAccount))
 	if httpx.PgCode(err) == "23505" {
 		httpx.Error(w, http.StatusConflict, "shop already exists")
 		return
@@ -105,7 +133,16 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) GetMine(w http.ResponseWriter, r *http.Request) {
 	claims := auth.FromContext(r.Context())
-	sh, err := Scan(h.pool.QueryRow(r.Context(), "SELECT "+Cols+" FROM shops WHERE owner_id = $1", claims.UserID))
+	var selected int64
+	if raw := r.Header.Get("X-Shop-ID"); raw != "" {
+		var err error
+		selected, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || selected < 1 {
+			httpx.Error(w, 403, "shop access denied")
+			return
+		}
+	}
+	sh, err := Scan(h.pool.QueryRow(r.Context(), "SELECT "+Cols+" FROM shops WHERE owner_id = $1 AND ($2=0 OR id=$2) ORDER BY id LIMIT 1", claims.UserID, selected))
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, http.StatusNotFound, "shop not found")
 		return
@@ -118,8 +155,18 @@ func (h *Handler) GetMine(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
-	claims := auth.FromContext(r.Context())
+	shopID, ok := SellerShopID(w, r, h.pool)
+	if !ok {
+		return
+	}
 	var in struct {
+		Phone       *string `json:"phone"`
+		Email       *string `json:"email"`
+		LegalForm   *string `json:"legal_form"`
+		LegalName   *string `json:"legal_name"`
+		TaxID       *string `json:"tax_id"`
+		Address     *string `json:"address"`
+		BankAccount *string `json:"bank_account"`
 		Name        *string `json:"name"`
 		LogoURL     *string `json:"logo_url"`
 		Description *string `json:"description"`
@@ -141,9 +188,16 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		   name        = COALESCE($2, name),
 		   logo_url    = COALESCE($3, logo_url),
 		   description = COALESCE($4, description),
-		   contacts    = COALESCE($5, contacts)
-		 WHERE owner_id = $1 RETURNING `+Cols,
-		claims.UserID, in.Name, in.LogoURL, in.Description, in.Contacts))
+		   contacts    = COALESCE($5, contacts),
+		   phone = COALESCE($6, phone),
+		   email = COALESCE($7, email),
+		   legal_form = COALESCE($8, legal_form),
+		   legal_name = COALESCE($9, legal_name),
+		   tax_id = COALESCE($10, tax_id),
+		   address = COALESCE($11, address),
+		   bank_account = COALESCE($12, bank_account)
+		 WHERE id = $1 RETURNING `+Cols,
+		shopID, in.Name, in.LogoURL, in.Description, in.Contacts, in.Phone, in.Email, in.LegalForm, in.LegalName, in.TaxID, in.Address, in.BankAccount))
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, http.StatusConflict, "create a shop first")
 		return
@@ -153,6 +207,29 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, sh)
+}
+
+func (h *Handler) ListMine(w http.ResponseWriter, r *http.Request) {
+	rows, err := h.pool.Query(r.Context(), "SELECT "+Cols+" FROM shops WHERE owner_id=$1 ORDER BY id", auth.FromContext(r.Context()).UserID)
+	if err != nil {
+		httpx.Internal(w, err)
+		return
+	}
+	defer rows.Close()
+	items := []*Shop{}
+	for rows.Next() {
+		s, e := Scan(rows)
+		if e != nil {
+			httpx.Internal(w, e)
+			return
+		}
+		items = append(items, s)
+	}
+	if err = rows.Err(); err != nil {
+		httpx.Internal(w, err)
+		return
+	}
+	httpx.JSON(w, 200, items)
 }
 
 // Public — страница магазина для покупателей (только одобренные магазины).
@@ -170,5 +247,9 @@ func (h *Handler) Public(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, sh)
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"id": sh.ID, "name": sh.Name, "logo_url": sh.LogoURL,
+		"description": sh.Description, "contacts": sh.Contacts,
+		"phone": sh.Phone, "email": sh.Email, "address": sh.Address, "status": sh.Status,
+	})
 }

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -26,13 +27,16 @@ import (
 //  1. Intent — отдаёт фронтенду параметры для widget.start(...) (сумма берётся из БД, а не от клиента);
 //  2. Check / Pay / Fail — уведомления (webhooks) от CloudPayments, подпись проверяется по API Secret.
 type Handler struct {
-	pool     *pgxpool.Pool
-	publicID string
-	secret   string
+	pool       *pgxpool.Pool
+	publicID   string
+	secret     string
+	client     *http.Client
+	apiURL     string
+	publicDemo bool
 }
 
 func NewHandler(pool *pgxpool.Pool, publicID, secret string) *Handler {
-	return &Handler{pool: pool, publicID: publicID, secret: secret}
+	return &Handler{pool: pool, publicID: strings.TrimSpace(publicID), secret: strings.TrimSpace(secret), client: &http.Client{Timeout: 15 * time.Second}, apiURL: "https://api.cloudpayments.ru"}
 }
 
 func (h *Handler) enabled() bool { return h.publicID != "" && h.secret != "" }
@@ -54,6 +58,10 @@ func reply(w http.ResponseWriter, code int) {
 // Intent: GET /api/orders/{number}/payment-intent?email=...
 // Возвращает объект, который фронтенд передаёт в `new cp.CloudPayments().start(...)`.
 func (h *Handler) Intent(w http.ResponseWriter, r *http.Request) {
+	if h.publicDemo {
+		h.DemoIntent(w, r)
+		return
+	}
 	if !h.enabled() {
 		httpx.Error(w, http.StatusServiceUnavailable, "online payment is not configured")
 		return
@@ -83,7 +91,32 @@ func (h *Handler) Intent(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusConflict, "order is already paid")
 		return
 	}
+	if total <= 0 {
+		httpx.Error(w, 409, "payment is not required for this order")
+		return
+	}
+	o, err := h.findOrder(r, number)
+	if err != nil {
+		httpx.Internal(w, err)
+		return
+	}
+	if o == nil {
+		httpx.Error(w, 404, "order not found")
+		return
+	}
+	current, err := h.sync(r.Context(), number, o, 0)
+	if err != nil {
+		httpx.Error(w, 502, "payment provider unavailable")
+		return
+	}
+	if current == "paid" {
+		httpx.Error(w, 409, "order is already paid")
+		return
+	}
 	httpx.JSON(w, http.StatusOK, map[string]any{
+		"culture":          "ru-RU",
+		"skin":             "modern",
+		"autoClose":        3,
 		"publicTerminalId": h.publicID,
 		"paymentSchema":    "Single", // одностадийная оплата: деньги списываются сразу
 		"amount":           total,
@@ -100,20 +133,28 @@ func (h *Handler) Intent(w http.ResponseWriter, r *http.Request) {
 // verified читает тело, проверяет подпись (HMAC-SHA256 от сырого тела, ключ — API Secret,
 // заголовок X-Content-HMAC или Content-HMAC, значение в Base64) и разбирает поля.
 func (h *Handler) verified(w http.ResponseWriter, r *http.Request) (map[string]string, bool) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil || len(body) == 0 || !h.enabled() {
 		reply(w, codeRejected)
 		return nil, false
 	}
-	mac := hmac.New(sha256.New, []byte(h.secret))
-	mac.Write(body)
-	want := base64.StdEncoding.EncodeToString(mac.Sum(nil))
-	got := r.Header.Get("X-Content-HMAC")
+	signed := body
+	got := r.Header.Get("Content-HMAC")
 	if got == "" {
-		got = r.Header.Get("Content-HMAC")
+		got = r.Header.Get("X-Content-HMAC")
+		if !strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "json") {
+			decoded, decodeErr := url.QueryUnescape(string(body))
+			if decodeErr != nil {
+				reply(w, codeRejected)
+				return nil, false
+			}
+			signed = []byte(decoded)
+		}
 	}
+	mac := hmac.New(sha256.New, []byte(h.secret))
+	mac.Write(signed)
+	want := base64.StdEncoding.EncodeToString(mac.Sum(nil))
 	if !hmac.Equal([]byte(got), []byte(want)) {
-		log.Printf("cloudpayments: bad signature from %s", r.RemoteAddr)
 		reply(w, codeRejected)
 		return nil, false
 	}
@@ -218,7 +259,7 @@ func (h *Handler) Check(w http.ResponseWriter, r *http.Request) {
 	case o == nil:
 		log.Printf("cloudpayments check: order %q not found (fields: %v)", number, keys(f))
 		reply(w, codeInvoiceNotFnd)
-	case !sameAmount(f["Amount"], o.total):
+	case f["Currency"] != "RUB" || !sameAmount(f["Amount"], o.total):
 		reply(w, codeBadAmount)
 	case o.status == "cancelled" || o.payStatus == "paid":
 		reply(w, codeRejected)
@@ -252,45 +293,20 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	amount, _ := strconv.ParseFloat(strings.ReplaceAll(f["Amount"], ",", "."), 64)
-	if !sameAmount(f["Amount"], o.total) {
+	if f["Currency"] != "RUB" || !sameAmount(f["Amount"], o.total) {
 		log.Printf("cloudpayments pay: AMOUNT MISMATCH order %s: paid %.2f, expected %.2f (tx %s): нужна ручная проверка", number, amount, o.total, txID)
 		reply(w, codeOK)
 		return
 	}
 
-	ctx := r.Context()
-	tx, err := h.pool.Begin(ctx)
-	if err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "internal error")
-		return
-	}
-	defer tx.Rollback(ctx)
-
-	tag, err := tx.Exec(ctx,
-		`INSERT INTO payments (order_id, amount, status, provider, provider_tx_id)
-		 VALUES ($1, $2, 'success', 'cloudpayments', $3)
-		 ON CONFLICT (provider_tx_id) DO NOTHING`, o.id, amount, txID)
-	if err != nil {
-		log.Printf("cloudpayments pay: insert payment: %v", err)
-		httpx.Error(w, http.StatusInternalServerError, "internal error")
-		return
-	}
-	if tag.RowsAffected() == 0 { // уже обработано
-		reply(w, codeOK)
-		return
-	}
-	if _, err := tx.Exec(ctx, "UPDATE orders SET payment_status = 'paid' WHERE id = $1", o.id); err != nil {
-		log.Printf("cloudpayments pay: update order: %v", err)
-		httpx.Error(w, http.StatusInternalServerError, "internal error")
-		return
-	}
-	if err := tx.Commit(ctx); err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "internal error")
+	if err := h.record(r.Context(), o, txID, amount, true); err != nil {
+		httpx.Internal(w, err)
 		return
 	}
 	if o.status == "cancelled" {
-		log.Printf("cloudpayments pay: order %s was cancelled but paid (tx %s): нужен возврат", number, txID)
+		log.Printf("cloudpayments: paid cancelled order %s requires refund", number)
 	}
+
 	reply(w, codeOK)
 }
 
@@ -310,34 +326,16 @@ func (h *Handler) Fail(w http.ResponseWriter, r *http.Request) {
 		reply(w, codeOK)
 		return
 	}
+	if f["TransactionId"] == "" || f["Currency"] != "RUB" || !sameAmount(f["Amount"], o.total) {
+		reply(w, codeRejected)
+		return
+	}
 	amount, _ := strconv.ParseFloat(strings.ReplaceAll(f["Amount"], ",", "."), 64)
-	var txID *string
-	if v := f["TransactionId"]; v != "" {
-		txID = &v
-	}
-	ctx := r.Context()
-	tx, err := h.pool.Begin(ctx)
-	if err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "internal error")
+	if err := h.record(r.Context(), o, f["TransactionId"], amount, false); err != nil {
+		httpx.Internal(w, err)
 		return
 	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO payments (order_id, amount, status, provider, provider_tx_id)
-		 VALUES ($1, $2, 'failed', 'cloudpayments', $3)
-		 ON CONFLICT (provider_tx_id) DO NOTHING`, o.id, amount, txID); err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "internal error")
-		return
-	}
-	if _, err := tx.Exec(ctx,
-		"UPDATE orders SET payment_status = 'failed' WHERE id = $1 AND payment_status <> 'paid'", o.id); err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "internal error")
-		return
-	}
-	if err := tx.Commit(ctx); err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "internal error")
-		return
-	}
+
 	reply(w, codeOK)
 }
 

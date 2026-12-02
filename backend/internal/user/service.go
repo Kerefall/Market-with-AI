@@ -27,12 +27,21 @@ func NewService(repo *Repository, jwtSecret string) *Service {
 	return &Service{repo: repo, jwtSecret: jwtSecret, tokenTTL: 24 * time.Hour}
 }
 
-// Register создаёт аккаунт селлера. Админов публично создать нельзя,
-// покупатели работают без аккаунта (контакты хранятся в заказе).
-func (s *Service) Register(ctx context.Context, email, password string) (*User, error) {
+// Публичная регистрация доступна покупателям и продавцам.
+func (s *Service) Register(ctx context.Context, email, password string, requestedRole ...string) (*User, error) {
+	role := RoleSeller
+	if len(requestedRole) > 0 && requestedRole[0] != "" {
+		role = requestedRole[0]
+	}
+	if role != RoleSeller && role != RoleBuyer {
+		return nil, errors.Join(ErrInvalidInput, errors.New("invalid registration role"))
+	}
 	email = strings.ToLower(strings.TrimSpace(email))
 	if _, err := mail.ParseAddress(email); err != nil {
 		return nil, errors.Join(ErrInvalidInput, errors.New("bad email"))
+	}
+	if len(password) > 72 {
+		return nil, errors.Join(ErrInvalidInput, errors.New("password is too long"))
 	}
 	if len(password) < 8 {
 		return nil, errors.Join(ErrInvalidInput, errors.New("password must be at least 8 characters"))
@@ -41,7 +50,7 @@ func (s *Service) Register(ctx context.Context, email, password string) (*User, 
 	if err != nil {
 		return nil, err
 	}
-	return s.repo.Create(ctx, email, string(hash), RoleSeller)
+	return s.repo.Create(ctx, email, string(hash), role)
 }
 
 func (s *Service) Login(ctx context.Context, email, password string) (string, *User, error) {
@@ -53,6 +62,9 @@ func (s *Service) Login(ctx context.Context, email, password string) (string, *U
 		return "", nil, err
 	}
 	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
+		return "", nil, ErrInvalidCredentials
+	}
+	if u.IsBlocked {
 		return "", nil, ErrInvalidCredentials
 	}
 	token, err := auth.Sign(s.jwtSecret, u.ID, u.Role, s.tokenTTL)

@@ -1,0 +1,526 @@
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { api, ApiError, uploadImage } from "./api";
+import type { SellerOrder, StockMovement } from "./seller-types";
+
+export type Product = {
+  id: string;
+  shopId?: string;
+  name: string;
+  category: string;
+  description: string;
+  details: string;
+  variants: string;
+  tags: string;
+  price: number;
+  stock: number;
+  photo: string;
+  status: "draft" | "pending" | "published" | "rejected";
+  isHidden?: boolean;
+  sku?: string;
+  brand?: string;
+  images?: string[];
+  attributes?: { name: string; value: string; group: string }[];
+  variantRows?: {
+    id: string;
+    color: string;
+    size: string;
+    sku: string;
+    price: number;
+    stock: number;
+  }[];
+};
+
+export type StoreProfile = {
+  id?: string;
+  status?: "pending" | "approved" | "rejected" | "blocked";
+  name: string;
+  description: string;
+  phone?: string;
+  email?: string;
+  legalForm?: string;
+  legalName?: string;
+  taxId?: string;
+  address?: string;
+  bankAccount?: string;
+  logo?: string;
+};
+
+export type User = {
+  id: number;
+  email: string;
+  role: "seller" | "admin" | "buyer";
+  display_name: string;
+  phone: string;
+  is_blocked: boolean;
+};
+export type Category = { id: number; name: string; parent_id?: number };
+export type ApiProduct = {
+  id: number;
+  category_id: number | null;
+  name: string;
+  description: string;
+  price: number;
+  stock: number;
+  status: Product["status"];
+  is_hidden: boolean;
+  sku: string;
+  brand: string;
+  details: string;
+  tags: string;
+  variants: string;
+  variant_rows?: Product["variantRows"];
+  images: { url: string }[];
+  attributes: { name: string; value: string; group?: string }[];
+  shop_id: number;
+};
+type ApiShop = {
+  id: number;
+  name: string;
+  description: string;
+  logo_url: string;
+  status: StoreProfile["status"];
+  phone?: string;
+  email?: string;
+  legal_form?: string;
+  legal_name?: string;
+  tax_id?: string;
+  address?: string;
+  bank_account?: string;
+};
+type ApiOrder = {
+  id: number;
+  number: string;
+  customer_name: string;
+  created_at: string;
+  total_amount: number;
+  payment_status: string;
+  delivery_method?: "courier" | "pickup" | "collection";
+  status: SellerOrder["status"];
+};
+export type Analytics = {
+  funnel?: Record<string, number>;
+  from?: string;
+  to?: string;
+  profit?: number | null;
+  orders_by_status?: Record<string, number>;
+  no_sales_products?: { id: number; name: string; category: string }[];
+
+  low_stock_products?: number;
+  top_products?: {
+    product_id: number;
+    name: string;
+    sold: number;
+    revenue: number;
+  }[];
+  revenue: number;
+  orders_count: number;
+  avg_check: number;
+  by_day: { date: string; orders: number; revenue: number }[];
+};
+type MarketState = {
+  shops: StoreProfile[];
+  user: User | null;
+  profile: StoreProfile;
+  products: Product[];
+  categories: string[];
+  categoryOptions: Category[];
+  orders: SellerOrder[];
+  movements: StockMovement[];
+  analytics: Analytics | null;
+  hasShop: boolean;
+  ready: boolean;
+  error: string;
+};
+const empty: MarketState = {
+  shops: [],
+  user: null,
+  profile: { name: "", description: "" },
+  products: [],
+  categories: [],
+  categoryOptions: [],
+  orders: [],
+  movements: [],
+  analytics: null,
+  hasShop: false,
+  ready: false,
+  error: "",
+};
+const MarketContext = createContext<MarketState & { refresh: () => void }>({
+  ...empty,
+  refresh: () => {},
+});
+const changeEvent = "market-data-change";
+function changed() {
+  window.dispatchEvent(new Event(changeEvent));
+}
+
+export function selectShop(id: string) {
+  try {
+    localStorage.setItem("market-shop-id", id);
+  } catch {}
+  changed();
+}
+
+async function allPages<T>(path: string, signal?: AbortSignal) {
+  const items: T[] = [];
+  for (let offset = 0; ; offset += 100) {
+    const result = await api<{ items: T[] }>(
+      path + (path.includes("?") ? "&" : "?") + "limit=100&offset=" + offset,
+      { signal },
+    );
+    items.push(...result.items);
+    if (result.items.length < 100) return items;
+  }
+}
+function profileFromApi(shop: ApiShop): StoreProfile {
+  return {
+    id: String(shop.id),
+    name: shop.name,
+    description: shop.description,
+    logo: shop.logo_url,
+    status: shop.status,
+    phone: shop.phone ?? "",
+    email: shop.email ?? "",
+    legalForm: shop.legal_form ?? "",
+    legalName: shop.legal_name ?? "",
+    taxId: shop.tax_id ?? "",
+    address: shop.address ?? "",
+    bankAccount: shop.bank_account ?? "",
+  };
+}
+export function productFromApi(
+  product: ApiProduct,
+  categories: Category[],
+): Product {
+  const images = product.images.map((image) => image.url);
+  return {
+    id: String(product.id),
+    shopId: String(product.shop_id),
+    name: product.name,
+    category:
+      categories.find((category) => category.id === product.category_id)
+        ?.name ?? "",
+    description: product.description,
+    price: product.price,
+    stock: product.stock,
+    status: product.status,
+    isHidden: product.is_hidden,
+    photo: images[0] ?? "",
+    images,
+    sku: product.sku,
+    brand: product.brand,
+    details: product.details,
+    tags: product.tags,
+    variants: product.variants,
+    attributes: product.attributes.map((attribute) => ({
+      ...attribute,
+      group: attribute.group || "Обязательные",
+    })),
+    variantRows: product.variant_rows ?? [],
+  };
+}
+
+export function MarketProvider({
+  scope,
+  children,
+}: {
+  scope: "seller" | "catalog";
+  children: ReactNode;
+}) {
+  const pathname = usePathname();
+  const requestedShop = useSearchParams().get("shop");
+  const [state, setState] = useState<MarketState>(empty);
+  const request = useRef<AbortController | null>(null);
+  const load = useCallback(async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const signal = controller.signal;
+    try {
+      const categories = await api<Category[]>("/catalog/categories", {
+        signal,
+      });
+      let user: User | null = null;
+      try {
+        user = await api<User>("/me", { signal });
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 401)) throw error;
+      }
+      const next: MarketState = {
+        ...empty,
+        ready: true,
+        user,
+        categories: categories.map((category) => category.name),
+        categoryOptions: categories,
+      };
+      if (scope === "seller") {
+        if (!user || user.role !== "seller") {
+          setState(next);
+          return;
+        }
+        const shops = await api<ApiShop[]>("/shops", { signal });
+        next.shops = shops.map(profileFromApi);
+        let selected: string | null = null;
+        try {
+          selected = localStorage.getItem("market-shop-id");
+        } catch {}
+        if (!shops.some((shop) => String(shop.id) === selected)) {
+          selected = shops[0] ? String(shops[0].id) : null;
+          try {
+            if (selected) localStorage.setItem("market-shop-id", selected);
+            else localStorage.removeItem("market-shop-id");
+          } catch {}
+        }
+        let shop: ApiShop;
+        try {
+          shop = await api<ApiShop>("/shop", { signal });
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 404) {
+            setState(next);
+            return;
+          }
+          throw error;
+        }
+        next.profile = profileFromApi(shop);
+        next.hasShop = true;
+        const [products, orders, movements, analytics] = await Promise.all([
+          allPages<ApiProduct>("/seller/products", signal),
+          allPages<ApiOrder>("/seller/orders", signal),
+          allPages<StockMovement>("/seller/stock-movements", signal),
+          api<Analytics>("/seller/analytics?days=7", { signal }),
+        ]);
+        next.products = products.map((product) =>
+          productFromApi(product, categories),
+        );
+        next.orders = orders.map((order) => ({
+          id: String(order.id),
+          number: order.number,
+          customer: order.customer_name,
+          date: order.created_at.slice(0, 10),
+          amount: order.total_amount,
+          paid: order.payment_status === "paid",
+          deliveryMethod: order.delivery_method,
+          shipBy: "",
+          delivery: "",
+          status: order.status,
+        }));
+        next.movements = movements.map((movement) => ({
+          ...movement,
+          id: String(movement.id),
+        }));
+        next.analytics = analytics;
+      } else {
+        let shopId = requestedShop;
+        const productId = pathname.match(/^\/catalog\/(\d+)$/)?.[1];
+        if (productId) {
+          const product = await api<ApiProduct>(
+            "/catalog/products/" + productId,
+            { signal },
+          );
+          shopId = String(product.shop_id);
+        }
+        if (!shopId && user?.role === "seller") {
+          try {
+            const shop = await api<ApiShop>("/shop", { signal });
+            shopId = String(shop.id);
+          } catch (error) {
+            if (!(error instanceof ApiError && error.status === 404))
+              throw error;
+          }
+        }
+        if (!shopId) {
+          const first = await api<{ items: ApiProduct[] }>(
+            "/catalog/products?limit=1&in_stock=all",
+            { signal },
+          );
+          shopId = first.items[0] ? String(first.items[0].shop_id) : null;
+        }
+        if (shopId) {
+          const [shop, products] = await Promise.all([
+            api<ApiShop>("/catalog/shops/" + encodeURIComponent(shopId), {
+              signal,
+            }),
+            api<{ items: ApiProduct[] }>(
+              "/catalog/products?limit=20&in_stock=all&shop_id=" +
+                encodeURIComponent(shopId),
+              { signal },
+            ),
+          ]);
+          next.profile = profileFromApi(shop);
+          next.hasShop = true;
+          next.products = products.items.map((product) =>
+            productFromApi(product, categories),
+          );
+          if (
+            productId &&
+            !next.products.some((product) => product.id === productId)
+          ) {
+            const product = await api<ApiProduct>(
+              "/catalog/products/" + productId,
+              { signal },
+            );
+            next.products.push(productFromApi(product, categories));
+          }
+        }
+      }
+      if (!signal.aborted) setState(next);
+    } catch (error) {
+      if (!signal.aborted)
+        setState((current) => ({
+          ...(scope === "catalog" ? empty : current),
+          ready: true,
+          error:
+            error instanceof Error
+              ? error.message
+              : "Не удалось загрузить данные.",
+        }));
+    }
+  }, [scope, pathname, requestedShop]);
+  useEffect(() => {
+    void load();
+    const refresh = () => {
+      void load();
+    };
+    window.addEventListener(changeEvent, refresh);
+    return () => {
+      request.current?.abort();
+      window.removeEventListener(changeEvent, refresh);
+    };
+  }, [load]);
+  return (
+    <MarketContext.Provider
+      value={{
+        ...state,
+        refresh: () => {
+          void load();
+        },
+      }}
+    >
+      {children}
+    </MarketContext.Provider>
+  );
+}
+export function useMarket() {
+  return useContext(MarketContext);
+}
+
+export async function saveProduct(product: Product) {
+  const categories = await api<Category[]>("/catalog/categories");
+  const images = await Promise.all(
+    (product.images?.length
+      ? product.images
+      : product.photo
+        ? [product.photo]
+        : []
+    ).map(uploadImage),
+  );
+  const data = {
+    name: product.name,
+    category_id: categories.find(
+      (category) => category.name === product.category,
+    )?.id,
+    description: product.description,
+    price: product.price,
+    stock: product.stock,
+    sku: product.sku ?? "",
+    brand: product.brand ?? "",
+    details: product.details,
+    tags: product.tags,
+    variants: product.variants,
+    variant_rows: product.variantRows ?? [],
+    attributes: product.attributes ?? [],
+    images,
+    ...(product.status === "draft" || product.status === "pending"
+      ? { status: product.status }
+      : {}),
+  };
+  const existing = /^\d+$/.test(product.id);
+  await api(existing ? "/seller/products/" + product.id : "/seller/products", {
+    method: existing ? "PATCH" : "POST",
+    body: JSON.stringify(data),
+  });
+  changed();
+}
+export async function saveStoreProfile(profile: StoreProfile) {
+  const logo = await uploadImage(profile.logo ?? "");
+  const data = {
+    name: profile.name,
+    description: profile.description,
+    logo_url: logo,
+    phone: profile.phone,
+    email: profile.email,
+    legal_form: profile.legalForm,
+    legal_name: profile.legalName,
+    tax_id: profile.taxId,
+    address: profile.address,
+    bank_account: profile.bankAccount,
+  };
+  await api("/shop", {
+    method: profile.id ? "PATCH" : "POST",
+    body: JSON.stringify(data),
+  });
+  changed();
+}
+export async function deleteProduct(id: string) {
+  await api("/seller/products/" + id, { method: "DELETE" });
+  changed();
+}
+export async function toggleProductVisibility(product: Product) {
+  if (product.status === "draft" || product.status === "rejected")
+    await api("/seller/products/" + product.id, {
+      method: "PATCH",
+      body: JSON.stringify({ status: "pending" }),
+    });
+  else if (product.status === "published")
+    await api(
+      "/seller/products/" + product.id + (product.isHidden ? "/show" : "/hide"),
+      { method: "POST" },
+    );
+  changed();
+}
+export async function changeOrderStatus(
+  id: string,
+  status: SellerOrder["status"],
+) {
+  await api("/seller/orders/" + id + "/status", {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  });
+  changed();
+}
+export async function adjustStock(
+  id: string,
+  quantity: number,
+  kind: "receipt" | "writeoff",
+  note: string,
+  variantId?: string,
+) {
+  await api("/seller/products/" + id + "/stock-movements", {
+    method: "POST",
+    body: JSON.stringify({ quantity, kind, note, variant_id: variantId }),
+  });
+  changed();
+}
+const priceFormat = new Intl.NumberFormat("ru-RU", {
+  style: "currency",
+  currency: "RUB",
+  maximumFractionDigits: 2,
+  minimumFractionDigits: 0,
+});
+export function formatPrice(price: number) {
+  return priceFormat.format(price);
+}
+export function productSku(product: Product) {
+  return product.sku || "−";
+}

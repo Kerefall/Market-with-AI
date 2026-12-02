@@ -74,12 +74,21 @@ func (h *Handler) fillFromProduct(ctx context.Context, shopID, productID int64) 
 }
 
 func (h *Handler) logRequest(ctx context.Context, userID int64, productID *int64, typ, status string, started time.Time) {
+	if id, ok := ctx.Value(requestKey{}).(int64); ok {
+		_, _ = h.pool.Exec(ctx, "UPDATE ai_requests SET product_id=$2,status=$3,duration_ms=$4 WHERE id=$1", id, productID, status, int(time.Since(started).Milliseconds()))
+		return
+	}
 	_, _ = h.pool.Exec(ctx,
 		"INSERT INTO ai_requests (user_id, product_id, type, status, duration_ms) VALUES ($1, $2, $3, $4, $5)",
 		userID, productID, typ, status, int(time.Since(started).Milliseconds()))
 }
 
 func (h *Handler) complete(ctx context.Context, system, user, fallback string) (string, error) {
+	var configured string
+	if err := h.pool.QueryRow(ctx, "SELECT system_prompt FROM assistant_settings WHERE id=true").Scan(&configured); err != nil {
+		return "", err
+	}
+	system = configured + "\n" + system
 	if h.llm.Name() == "mock" {
 		return fallback, nil
 	}

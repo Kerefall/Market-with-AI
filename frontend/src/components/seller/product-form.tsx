@@ -1,173 +1,1178 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type ChangeEvent, type FormEvent } from "react";
-import { ProductPhoto } from "@/components/catalog/product-photo";
+import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  ArrowLeft,
+  Bot,
+  Check,
+  ChevronDown,
+  Grid2X2,
+  ImageIcon,
+  Plus,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { categories, saveProduct, useDemoStore, type Product } from "@/lib/demo-store";
+import { saveProduct, useMarket, type Product } from "@/lib/market-store";
+import { api } from "@/lib/api";
+import { readImage } from "@/lib/read-image";
+import { Panel } from "./seller-ui";
 
-const selectClass = "h-8 w-full rounded-lg border bg-background px-2.5 text-sm";
+type Attribute = NonNullable<Product["attributes"]>[number];
+type Variant = NonNullable<Product["variantRows"]>[number];
+
+const clothingFields = [
+  { name: "Пол", values: ["Мужской", "Женский", "Унисекс"] },
+  { name: "Сезон", values: ["Зима", "Весна", "Лето", "Осень", "Всесезонный"] },
+  {
+    name: "Состав",
+    values: ["Хлопок 100%", "Полиэстер", "Шерсть", "Смешанный"],
+  },
+  {
+    name: "Тип изделия",
+    values: ["Куртка", "Футболка", "Рубашка", "Брюки", "Платье"],
+  },
+];
 
 export function ProductForm({ product }: { product?: Product }) {
   const router = useRouter();
+  const { categories } = useMarket();
+  const [saving, setSaving] = useState(false);
+  const [aiPending, setAiPending] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(product?.name ?? "");
+  const [category, setCategory] = useState(product?.category ?? "");
+  const [brand, setBrand] = useState(product?.brand ?? "");
+  const [details, setDetails] = useState(product?.details ?? "");
+  const [tags, setTags] = useState(product?.tags ?? "");
+  const [basePrice, setBasePrice] = useState(String(product?.price ?? ""));
+  const [baseStock, setBaseStock] = useState(String(product?.stock ?? 0));
+  const [sku, setSku] = useState(product?.sku ?? "");
+  const [legacyVariants, setLegacyVariants] = useState(product?.variants ?? "");
   const [description, setDescription] = useState(product?.description ?? "");
-  const [photo, setPhoto] = useState(product?.photo ?? "");
+  const [photos, setPhotos] = useState<string[]>(
+    product?.images?.length
+      ? product.images
+      : product?.photo
+        ? [product.photo]
+        : [],
+  );
+  const [selectedPhoto, setSelectedPhoto] = useState(0);
   const [readingPhoto, setReadingPhoto] = useState(false);
-  const [priceSuggestion, setPriceSuggestion] = useState(false);
+  const [attributes, setAttributes] = useState<Attribute[]>(
+    product?.attributes ?? [],
+  );
+  const [attributeTab, setAttributeTab] = useState("Обязательные");
+  const [showAllAttributes, setShowAllAttributes] = useState(false);
+  const [variants, setVariants] = useState<Variant[]>(
+    product?.variantRows ?? [],
+  );
+  const [variantMode, setVariantMode] = useState<"single" | "combination">(
+    "combination",
+  );
+  const [selectedVariants, setSelectedVariants] = useState<string[]>([]);
+  const [priceSuggestion, setPriceSuggestion] = useState("");
+  const [qualityChecked, setQualityChecked] = useState(false);
+  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
-  function changePhoto(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    event.target.value = "";
-    setError("");
-    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 750_000) {
-      setError("Выберите PNG, JPG или WebP размером до 750 КБ.");
+  async function fillPhoto() {
+    if (!photos[selectedPhoto]) {
+      setError("Сначала добавьте фотографию товара.");
       return;
     }
+    setAiPending(true);
+    setError("");
+    try {
+      const response = await fetch(photos[selectedPhoto]);
+      const blob = await response.blob();
+      const data = await readImage(
+        new File([blob], "product", { type: blob.type }),
+      );
+      const result = await api<{
+        name: string;
+        description: string;
+        attributes: { name: string; value: string }[];
+      }>("/ai/photo", {
+        method: "POST",
+        body: JSON.stringify({ image: data }),
+      });
+      if (!name.trim()) setName(result.name);
+      setDescription(result.description);
+      setAttributes((current) => [
+        ...current,
+        ...result.attributes
+          .filter(
+            (attr) =>
+              attr.name.trim() &&
+              !current.some((existing) => existing.name === attr.name),
+          )
+          .map((attr) => ({ ...attr, group: "Дополнительные" })),
+      ]);
+      setNotice(
+        "Описание подготовлено по фотографии. Проверьте текст перед сохранением.",
+      );
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Не удалось распознать фотографию.",
+      );
+    } finally {
+      setAiPending(false);
+    }
+  }
+  async function changePhotos(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (!files.length) return;
+    if (files.length + photos.length > 5) {
+      setError("Можно добавить не больше 5 фото.");
+      return;
+    }
+    setError("");
     setReadingPhoto(true);
-    const reader = new FileReader();
-    reader.onload = () => {
-      setPhoto(String(reader.result));
+    try {
+      const added = await Promise.all(files.map(readImage));
+      setPhotos((current) => Array.from(new Set([...current, ...added])));
+    } catch (error) {
+      setError(
+        error instanceof Error ? error.message : "Не удалось загрузить фото.",
+      );
+    } finally {
       setReadingPhoto(false);
-    };
-    reader.onerror = () => {
-      setError("Не удалось загрузить фото. Попробуйте ещё раз.");
-      setReadingPhoto(false);
-    };
-    reader.readAsDataURL(file);
+    }
   }
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError("");
+  function removePhoto(index: number) {
+    setPhotos((current) => current.filter((_, position) => position !== index));
+    setSelectedPhoto(0);
+  }
+
+  function attributeValue(field: string) {
+    return (
+      attributes.find((attribute) => attribute.name === field)?.value ?? ""
+    );
+  }
+
+  function setAttribute(field: string, value: string, group = "Обязательные") {
+    setAttributes((current) => {
+      const found = current.some((attribute) => attribute.name === field);
+      return found
+        ? current.map((attribute) =>
+            attribute.name === field ? { ...attribute, value } : attribute,
+          )
+        : [...current, { name: field, value, group }];
+    });
+  }
+
+  function addVariant() {
+    setVariants((current) => [
+      ...current,
+      {
+        id: crypto.randomUUID(),
+        color: "",
+        size: "",
+        sku: "",
+        price: Number(basePrice) || 0,
+        stock: current.length ? 0 : Number(baseStock) || 0,
+      },
+    ]);
+  }
+
+  function changeVariant(id: string, patch: Partial<Variant>) {
+    setVariants((current) =>
+      current.map((variant) =>
+        variant.id === id ? { ...variant, ...patch } : variant,
+      ),
+    );
+  }
+
+  async function categoryId() {
+    const items = await api<{ id: number; name: string }[]>(
+      "/catalog/categories",
+    );
+    return items.find((item) => item.name === category)?.id;
+  }
+
+  async function proposeDescription() {
     if (!name.trim()) {
-      setError("Укажите название товара.");
+      setError("Сначала укажите название товара.");
       return;
     }
-    const data = new FormData(event.currentTarget);
-    const value = (key: string) => String(data.get(key) ?? "").trim();
-    const price = Number(value("price"));
-    const stock = Number(value("stock"));
-    if (!Number.isFinite(price) || price < 0 || !Number.isSafeInteger(stock) || stock < 0) {
+    setAiPending(true);
+    setError("");
+    try {
+      const result = await api<{ description: string }>("/ai/description", {
+        method: "POST",
+        body: JSON.stringify({
+          name: name.trim(),
+          category_id: await categoryId(),
+          attributes: attributes.filter((item) => item.name && item.value),
+          keywords: tags
+            .split(",")
+            .map((tag) => tag.trim())
+            .filter(Boolean),
+        }),
+      });
+      setDescription(result.description);
+      setNotice("Описание добавлено.");
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Не удалось получить описание.",
+      );
+    } finally {
+      setAiPending(false);
+    }
+  }
+
+  async function proposePrice() {
+    if (!name.trim() || !category) {
+      setError("Сначала укажите название и категорию товара.");
+      return;
+    }
+    setAiPending(true);
+    setError("");
+    try {
+      const result = await api<{
+        similar_count: number;
+        min: number;
+        max: number;
+        suggested_price: number;
+        explanation: string;
+      }>("/ai/price", {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          category_id: await categoryId(),
+          description,
+          ...(/^\d+$/.test(product?.id ?? "")
+            ? { product_id: Number(product?.id) }
+            : {}),
+        }),
+      });
+      setPriceSuggestion(
+        result.similar_count
+          ? "Рекомендуемая цена: " +
+              result.suggested_price.toLocaleString("ru-RU") +
+              " ₽. " +
+              result.explanation
+          : result.explanation,
+      );
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Не удалось получить рекомендацию.",
+      );
+    } finally {
+      setAiPending(false);
+    }
+  }
+
+  const checks = [
+    {
+      label:
+        photos.length >= 3
+          ? "Фотографии добавлены"
+          : "Добавьте ещё " + (3 - photos.length) + " фото",
+      done: photos.length >= 3,
+    },
+    { label: "Заполните описание", done: Boolean(description.trim()) },
+    { label: "Выберите категорию", done: Boolean(category) },
+    {
+      label: "Укажите цену",
+      done:
+        variants.length > 0
+          ? variants.every(
+              (variant) => Number.isFinite(variant.price) && variant.price >= 0,
+            )
+          : basePrice.trim() !== "" &&
+            Number.isFinite(Number(basePrice)) &&
+            Number(basePrice) >= 0,
+    },
+  ];
+  const score = checks.filter((check) => check.done).length * 25;
+  const visibleAttributes = attributes.filter(
+    (attribute) =>
+      attribute.group === attributeTab &&
+      !clothingFields.some((field) => field.name === attribute.name),
+  );
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+    if (!name.trim() || !category) {
+      setError("Укажите название и категорию товара.");
+      return;
+    }
+    const price = variants.length
+      ? Math.min(...variants.map((variant) => variant.price))
+      : Number(basePrice);
+    const stock = variants.length
+      ? variants.reduce((sum, variant) => sum + variant.stock, 0)
+      : Number(baseStock);
+    if (
+      !Number.isFinite(price) ||
+      price < 0 ||
+      !Number.isSafeInteger(stock) ||
+      stock < 0 ||
+      variants.some(
+        (variant) =>
+          !Number.isFinite(variant.price) ||
+          variant.price < 0 ||
+          !Number.isSafeInteger(variant.stock) ||
+          variant.stock < 0,
+      )
+    ) {
       setError("Проверьте цену и остаток.");
       return;
     }
-
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
-    const status = (submitter?.getAttribute("value") ?? product?.status) === "published" ? "published" : "draft";
+    const requestedStatus = submitter?.getAttribute("value");
+    const status =
+      requestedStatus === "draft"
+        ? "draft"
+        : requestedStatus === "pending"
+          ? "pending"
+          : (product?.status ?? "draft");
+    const primaryPhoto = photos[selectedPhoto] ?? photos[0] ?? "";
+    setSaving(true);
     try {
-      saveProduct({
+      await saveProduct({
+        ...product,
         id: product?.id ?? crypto.randomUUID(),
         name: name.trim(),
+        category,
+        brand: brand.trim(),
         description: description.trim(),
-        category: value("category"),
-        details: value("details"),
-        variants: value("variants"),
-        tags: value("tags"),
+        sku: sku.trim(),
+        photo: primaryPhoto,
+        images: primaryPhoto
+          ? [primaryPhoto, ...photos.filter((photo) => photo !== primaryPhoto)]
+          : [],
+        details: details.trim(),
+        tags: tags.trim(),
+        variants: variants.length
+          ? variants
+              .map((variant) =>
+                [variant.color, variant.size].filter(Boolean).join(" "),
+              )
+              .filter(Boolean)
+              .join(", ")
+          : legacyVariants.trim(),
+        attributes: attributes.filter(
+          (attribute) => attribute.name.trim() && attribute.value.trim(),
+        ),
+        variantRows: variants,
         price,
         stock,
-        photo,
         status,
       });
-    } catch {
-      setError("Не удалось сохранить товар в браузере. Попробуйте уменьшить размер фото.");
-      return;
+      router.push("/seller/products");
+    } catch (error) {
+      setError(
+        error instanceof Error ? error.message : "Не удалось сохранить товар.",
+      );
+    } finally {
+      setSaving(false);
     }
-    router.push("/seller/products");
   }
 
   return (
-    <div className="max-w-4xl space-y-4">
-      <Link href="/seller/products" className="text-sm underline">К списку товаров</Link>
-      <h1 className="text-2xl font-semibold">{product ? "Редактирование товара" : "Новый товар"}</h1>
-      <form onSubmit={submit} className="grid gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-        <div className="space-y-3">
-          <ProductPhoto photo={photo} name={name || "Фото товара"} />
-          <label className="block space-y-1 text-sm">
-            <span>Фото товара</span>
-            <Input type="file" accept="image/jpeg,image/png,image/webp" onChange={changePhoto} disabled={readingPhoto} />
-          </label>
-          {photo && <Button type="button" variant="outline" onClick={() => setPhoto("")}>Убрать фото</Button>}
+    <>
+      <header className="mb-7 flex items-center gap-3">
+        <Button asChild size="icon" variant="outline">
+          <Link href="/seller/products" aria-label="К списку товаров">
+            <ArrowLeft size={16} />
+          </Link>
+        </Button>
+        <div>
+          <p className="seller-eyebrow">Товары</p>
+          <h1 className="mt-1 text-lg font-semibold text-primary">
+            {product ? "Редактирование товара" : "Создание товара"}
+          </h1>
         </div>
-        <div className="space-y-4">
-          <label className="block space-y-1 text-sm">
-            <span>Название</span>
-            <Input required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} />
-          </label>
-          <label className="block space-y-1 text-sm">
-            <span>Категория</span>
-            <select name="category" className={selectClass} defaultValue={product?.category}>
-              {categories.map((category) => <option key={category}>{category}</option>)}
-            </select>
-          </label>
-          <div className="space-y-1 text-sm">
-            <label htmlFor="product-description">Описание</label>
-            <Textarea id="product-description" maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} />
-            <Button
-              type="button"
-              variant="outline"
-              disabled={!name.trim()}
-              onClick={() => setDescription("Товар «" + name.trim() + "» подходит для повседневного использования.")}
-            >
-              Предложить описание (демо)
-            </Button>
+      </header>
+      <form onSubmit={submit}>
+        <div className="seller-product-layout">
+          <div className="seller-product-panels">
+            <Panel>
+              <div className="seller-product-section">
+                <h2>Основная информация</h2>
+                <p>Общие данные о товаре</p>
+                <div className="seller-product-general">
+                  <div>
+                    <div className="seller-photo-main">
+                      {photos[selectedPhoto] ? (
+                        <Image
+                          src={photos[selectedPhoto]}
+                          alt={name || "Фото товара"}
+                          fill
+                          unoptimized
+                          className="object-contain"
+                        />
+                      ) : (
+                        <ImageIcon
+                          size={36}
+                          className="text-muted-foreground"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+                    <div className="seller-photo-strip">
+                      {photos.map((photo, index) => (
+                        <div key={photo} className="seller-photo-small">
+                          <button
+                            type="button"
+                            className="h-full w-full"
+                            aria-label={"Выбрать фото " + (index + 1)}
+                            aria-pressed={selectedPhoto === index}
+                            onClick={() => setSelectedPhoto(index)}
+                          >
+                            <Image
+                              src={photo}
+                              width={50}
+                              height={50}
+                              alt=""
+                              unoptimized
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={readingPhoto || saving}
+                            aria-label={"Удалить фото " + (index + 1)}
+                            className="absolute top-0 right-0 rounded bg-white/90 p-0.5"
+                            onClick={() => removePhoto(index)}
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                      ))}
+                      {photos.length < 5 && (
+                        <button
+                          type="button"
+                          className="seller-photo-small seller-photo-add"
+                          aria-label="Добавить фото товара"
+                          disabled={readingPhoto || saving}
+                          onClick={() => fileInput.current?.click()}
+                        >
+                          <Plus size={17} />
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      ref={fileInput}
+                      type="file"
+                      multiple
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={changePhotos}
+                      disabled={readingPhoto || saving}
+                      className="sr-only"
+                      aria-label="Фото товара"
+                    />
+                    {readingPhoto && (
+                      <p role="status" className="seller-muted mt-2 text-xs">
+                        Загрузка фото...
+                      </p>
+                    )}
+                  </div>
+                  <div className="seller-fields content-start gap-y-4">
+                    <label className="seller-field">
+                      Название *
+                      <Input
+                        required
+                        maxLength={120}
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
+                      />
+                    </label>
+                    <label className="seller-field">
+                      Категория *
+                      <select
+                        className="seller-select"
+                        required
+                        value={category}
+                        onChange={(event) => setCategory(event.target.value)}
+                      >
+                        <option value="">Выберите категорию</option>
+                        {categories.map((category) => (
+                          <option key={category}>{category}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="seller-field seller-field-wide">
+                      Бренд
+                      <Input
+                        maxLength={100}
+                        value={brand}
+                        onChange={(event) => setBrand(event.target.value)}
+                      />
+                    </label>
+                    <div className="seller-field seller-field-wide">
+                      <label htmlFor="product-description">Описание</label>
+                      <Textarea
+                        id="product-description"
+                        value={description}
+                        onChange={(event) => setDescription(event.target.value)}
+                        maxLength={2000}
+                      />
+                      <button
+                        type="button"
+                        className="w-fit text-xs text-primary underline underline-offset-2"
+                        disabled={!name.trim() || aiPending}
+                        onClick={proposeDescription}
+                      >
+                        Сгенерировать описание
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </Panel>
+            <div className="seller-assistant-banner">
+              <span className="seller-bot">
+                <Bot size={22} />
+              </span>
+              <div className="flex-1">
+                <h2>ИИ-генерация описания</h2>
+                <p className="seller-muted mt-1">
+                  Использует название и характеристики, которые вы указали
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!name.trim() || aiPending}
+                onClick={proposeDescription}
+              >
+                Улучшить текст
+              </Button>
+            </div>
+            <Panel>
+              <div className="seller-product-section">
+                <h2>Характеристики</h2>
+                <p>
+                  Параметры по выбранной категории. Заполните обязательные и
+                  рекомендуемые поля
+                </p>
+                <div
+                  className="seller-tabs"
+                  role="group"
+                  aria-label="Группы характеристик"
+                >
+                  {["Обязательные", "Рекомендуемые", "Дополнительные"].map(
+                    (tab) => (
+                      <Button
+                        type="button"
+                        key={tab}
+                        variant={attributeTab === tab ? "default" : "ghost"}
+                        aria-pressed={attributeTab === tab}
+                        onClick={() => setAttributeTab(tab)}
+                      >
+                        {tab}
+                      </Button>
+                    ),
+                  )}
+                </div>
+                {category === "Одежда" &&
+                  (attributeTab === "Обязательные" || showAllAttributes) && (
+                    <div className="seller-fields mb-4">
+                      {clothingFields.map((field) => (
+                        <label className="seller-field" key={field.name}>
+                          {field.name}
+                          <select
+                            className="seller-select"
+                            value={attributeValue(field.name)}
+                            onChange={(event) =>
+                              setAttribute(field.name, event.target.value)
+                            }
+                          >
+                            <option value="">Выберите</option>
+                            {Array.from(
+                              new Set(
+                                [
+                                  ...field.values,
+                                  attributeValue(field.name),
+                                ].filter(Boolean),
+                              ),
+                            ).map((value) => (
+                              <option key={value}>{value}</option>
+                            ))}
+                          </select>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                <div className="grid gap-3">
+                  {visibleAttributes.map((attribute) => {
+                    const index = attributes.indexOf(attribute);
+                    return (
+                      <div key={index} className="flex items-end gap-3">
+                        <label className="seller-field flex-1">
+                          Название
+                          <Input
+                            value={attribute.name}
+                            aria-label={
+                              "Название характеристики " + (index + 1)
+                            }
+                            maxLength={100}
+                            onChange={(event) =>
+                              setAttributes((current) =>
+                                current.map((item, position) =>
+                                  position === index
+                                    ? { ...item, name: event.target.value }
+                                    : item,
+                                ),
+                              )
+                            }
+                          />
+                        </label>
+                        <label className="seller-field flex-1">
+                          Значение
+                          <Input
+                            value={attribute.value}
+                            aria-label={
+                              "Значение характеристики " + (index + 1)
+                            }
+                            maxLength={200}
+                            onChange={(event) =>
+                              setAttributes((current) =>
+                                current.map((item, position) =>
+                                  position === index
+                                    ? { ...item, value: event.target.value }
+                                    : item,
+                                ),
+                              )
+                            }
+                          />
+                        </label>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={
+                            "Удалить характеристику " + attribute.name
+                          }
+                          onClick={() =>
+                            setAttributes((current) =>
+                              current.filter(
+                                (_, position) => position !== index,
+                              ),
+                            )
+                          }
+                        >
+                          <Trash2 size={15} />
+                        </Button>
+                      </div>
+                    );
+                  })}
+                  {(attributeTab === "Дополнительные" || showAllAttributes) && (
+                    <>
+                      <label className="seller-field">
+                        Дополнительные характеристики
+                        <Textarea
+                          name="details"
+                          value={details}
+                          onChange={(event) => setDetails(event.target.value)}
+                          maxLength={1000}
+                        />
+                      </label>
+                      <label className="seller-field">
+                        Ключевые слова
+                        <Input
+                          name="tags"
+                          value={tags}
+                          onChange={(event) => setTags(event.target.value)}
+                          maxLength={300}
+                          placeholder="Через запятую"
+                        />
+                      </label>
+                    </>
+                  )}
+                </div>
+                {attributeTab !== "Дополнительные" && !showAllAttributes && (
+                  <>
+                    <input type="hidden" name="details" value={details} />
+                    <input type="hidden" name="tags" value={tags} />
+                  </>
+                )}
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setShowAllAttributes(!showAllAttributes)}
+                  >
+                    {showAllAttributes
+                      ? "Свернуть характеристики"
+                      : "Показать все характеристики"}
+                    <ChevronDown size={16} />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      const number = attributes.length + 1;
+                      setAttributes((current) => [
+                        ...current,
+                        {
+                          name: "Характеристика " + number,
+                          value: "",
+                          group: attributeTab,
+                        },
+                      ]);
+                    }}
+                  >
+                    <Plus size={16} />
+                    Добавить характеристику
+                  </Button>
+                </div>
+              </div>
+            </Panel>
+            <Panel>
+              <div className="seller-product-section">
+                <h2>Варианты и комплектация</h2>
+                <p>
+                  Создайте модификации товара: цвет, размер, объём и другие
+                  параметры
+                </p>
+                <div
+                  className="seller-tabs"
+                  role="group"
+                  aria-label="Параметры вариантов"
+                >
+                  <Button
+                    type="button"
+                    variant={variantMode === "single" ? "default" : "outline"}
+                    aria-pressed={variantMode === "single"}
+                    onClick={() => setVariantMode("single")}
+                  >
+                    <ImageIcon size={15} />
+                    Один параметр
+                  </Button>
+                  <Button
+                    type="button"
+                    variant={
+                      variantMode === "combination" ? "default" : "outline"
+                    }
+                    aria-pressed={variantMode === "combination"}
+                    onClick={() => setVariantMode("combination")}
+                  >
+                    <Grid2X2 size={15} />
+                    Комбинация параметров
+                  </Button>
+                </div>
+                {!variants.length && (
+                  <div className="seller-fields">
+                    <label className="seller-field">
+                      Цена, ₽
+                      <Input
+                        name="price"
+                        type="number"
+                        min={0}
+                        max={100000000}
+                        step="0.01"
+                        required
+                        value={basePrice}
+                        onChange={(event) => setBasePrice(event.target.value)}
+                      />
+                    </label>
+                    <label className="seller-field">
+                      Остаток
+                      <Input
+                        name="stock"
+                        type="number"
+                        min={0}
+                        max={1000000}
+                        step={1}
+                        required
+                        value={baseStock}
+                        onChange={(event) => setBaseStock(event.target.value)}
+                      />
+                    </label>
+                    <label className="seller-field">
+                      Артикул
+                      <Input
+                        name="sku"
+                        value={sku}
+                        onChange={(event) => setSku(event.target.value)}
+                        maxLength={100}
+                      />
+                    </label>
+                    <label className="seller-field">
+                      Варианты
+                      <Input
+                        name="legacyVariants"
+                        value={legacyVariants}
+                        onChange={(event) =>
+                          setLegacyVariants(event.target.value)
+                        }
+                        maxLength={300}
+                        placeholder="Через запятую"
+                      />
+                    </label>
+                  </div>
+                )}
+                {variants.length > 0 && (
+                  <>
+                    <input type="hidden" name="sku" value={sku} />
+                    <input
+                      type="hidden"
+                      name="legacyVariants"
+                      value={legacyVariants}
+                    />
+                  </>
+                )}
+              </div>
+              {variants.length > 0 && (
+                <div className="seller-table-scroll">
+                  <table className="seller-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">
+                          <input
+                            type="checkbox"
+                            aria-label="Выбрать все варианты"
+                            checked={
+                              selectedVariants.length === variants.length
+                            }
+                            onChange={(event) =>
+                              setSelectedVariants(
+                                event.target.checked
+                                  ? variants.map((variant) => variant.id)
+                                  : [],
+                              )
+                            }
+                          />
+                        </th>
+                        <th scope="col">Фото</th>
+                        <th scope="col">Цвет</th>
+                        {variantMode === "combination" && (
+                          <th scope="col">Размер</th>
+                        )}
+                        <th scope="col">Артикул</th>
+                        <th scope="col">Цена, ₽</th>
+                        <th scope="col">Остаток</th>
+                        <th scope="col">
+                          <span className="sr-only">Действия</span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {variants.map((variant, index) => (
+                        <tr key={variant.id}>
+                          <td>
+                            <input
+                              type="checkbox"
+                              aria-label={"Выбрать вариант " + (index + 1)}
+                              checked={selectedVariants.includes(variant.id)}
+                              onChange={(event) =>
+                                setSelectedVariants((current) =>
+                                  event.target.checked
+                                    ? [...current, variant.id]
+                                    : current.filter((id) => id !== variant.id),
+                                )
+                              }
+                            />
+                          </td>
+                          <td>
+                            {photos[0] ? (
+                              <Image
+                                src={photos[0]}
+                                alt=""
+                                width={32}
+                                height={32}
+                                unoptimized
+                                className="h-8 w-8 rounded object-contain"
+                              />
+                            ) : (
+                              <ImageIcon size={22} className="text-primary" />
+                            )}
+                          </td>
+                          <td>
+                            <Input
+                              aria-label={"Цвет варианта " + (index + 1)}
+                              className="min-w-24"
+                              value={variant.color}
+                              maxLength={50}
+                              onChange={(event) =>
+                                changeVariant(variant.id, {
+                                  color: event.target.value,
+                                })
+                              }
+                            />
+                          </td>
+                          {variantMode === "combination" && (
+                            <td>
+                              <Input
+                                aria-label={"Размер варианта " + (index + 1)}
+                                className="min-w-20"
+                                value={variant.size}
+                                maxLength={30}
+                                onChange={(event) =>
+                                  changeVariant(variant.id, {
+                                    size: event.target.value,
+                                  })
+                                }
+                              />
+                            </td>
+                          )}
+                          <td>
+                            <Input
+                              aria-label={"Артикул варианта " + (index + 1)}
+                              className="min-w-24"
+                              value={variant.sku}
+                              maxLength={100}
+                              onChange={(event) =>
+                                changeVariant(variant.id, {
+                                  sku: event.target.value,
+                                })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <Input
+                              aria-label={"Цена варианта " + (index + 1)}
+                              className="min-w-24"
+                              required
+                              type="number"
+                              min={0}
+                              max={100000000}
+                              step="0.01"
+                              value={variant.price}
+                              onChange={(event) =>
+                                changeVariant(variant.id, {
+                                  price: Number(event.target.value),
+                                })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <Input
+                              aria-label={"Остаток варианта " + (index + 1)}
+                              className="min-w-20"
+                              required
+                              type="number"
+                              min={0}
+                              max={1000000}
+                              step={1}
+                              value={variant.stock}
+                              onChange={(event) =>
+                                changeVariant(variant.id, {
+                                  stock: Number(event.target.value),
+                                })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={"Удалить вариант " + (index + 1)}
+                              onClick={() => {
+                                setVariants((current) =>
+                                  current.filter(
+                                    (item) => item.id !== variant.id,
+                                  ),
+                                );
+                                setSelectedVariants((current) =>
+                                  current.filter((id) => id !== variant.id),
+                                );
+                              }}
+                            >
+                              <Trash2 size={16} />
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2 p-4">
+                <Button type="button" variant="outline" onClick={addVariant}>
+                  <Plus size={16} />
+                  Добавить вариант
+                </Button>
+                {selectedVariants.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    onClick={() => {
+                      setVariants((current) =>
+                        current.filter(
+                          (variant) => !selectedVariants.includes(variant.id),
+                        ),
+                      );
+                      setSelectedVariants([]);
+                    }}
+                  >
+                    Удалить выбранные
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={proposePrice}
+                  disabled={aiPending}
+                >
+                  Подсказать цену
+                </Button>
+                {priceSuggestion && (
+                  <p role="status" className="seller-muted self-center text-xs">
+                    {priceSuggestion}
+                  </p>
+                )}
+              </div>
+            </Panel>
           </div>
-          <label className="block space-y-1 text-sm">
-            <span>Характеристики</span>
-            <Textarea name="details" defaultValue={product?.details} maxLength={1000} />
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1 text-sm">
-              <span>Цена, ₽</span>
-              <Input name="price" type="number" min="0" max="100000000" step="0.01" defaultValue={product?.price} required />
-            </label>
-            <label className="space-y-1 text-sm">
-              <span>Остаток</span>
-              <Input name="stock" type="number" min="0" max="1000000" step="1" defaultValue={product?.stock ?? 0} required />
-            </label>
-          </div>
-          <div className="space-y-1">
-            <Button type="button" variant="outline" onClick={() => setPriceSuggestion(true)}>Подсказать цену (демо)</Button>
-            {priceSuggestion && <p role="status" className="text-sm text-muted-foreground">Пример рекомендации: от 1 100 до 1 500 ₽</p>}
-          </div>
-          <label className="block space-y-1 text-sm">
-            <span>Варианты</span>
-            <Input name="variants" defaultValue={product?.variants} maxLength={300} placeholder="Через запятую" />
-          </label>
-          <label className="block space-y-1 text-sm">
-            <span>Теги для поиска</span>
-            <Input name="tags" defaultValue={product?.tags} maxLength={300} placeholder="Через запятую" />
-          </label>
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" value={product?.status ?? "draft"} disabled={readingPhoto}>Сохранить</Button>
-            {product?.status !== "published" && (
-              <Button type="submit" value="published" variant="outline" disabled={readingPhoto}>Опубликовать на витрине</Button>
-            )}
-            {product?.status === "published" && (
-              <Button type="submit" value="draft" variant="outline" disabled={readingPhoto}>Вернуть в черновики</Button>
-            )}
-          </div>
+          <aside className="seller-product-aside">
+            <Panel>
+              <div className="seller-panel-body">
+                <h2>Проверка карточки</h2>
+                <p className="my-2 text-primary">
+                  <strong className="text-2xl font-normal">{score}</strong>
+                  <span className="seller-muted">/100</span>
+                </p>
+                <progress
+                  className="h-1.5 w-full accent-emerald-700"
+                  value={score}
+                  max={100}
+                  aria-label="Заполнение карточки"
+                />
+                <div className="seller-checklist">
+                  {checks.map((check) => (
+                    <p key={check.label} className="flex items-center gap-2">
+                      <span
+                        className={
+                          "grid size-4 place-items-center rounded border " +
+                          (check.done ? "bg-primary text-white" : "")
+                        }
+                      >
+                        {check.done && <Check size={12} />}
+                      </span>
+                      {check.label}
+                    </p>
+                  ))}
+                </div>
+                <div className="grid gap-2">
+                  <Button type="button" onClick={() => setQualityChecked(true)}>
+                    <Sparkles size={16} />
+                    Проверить качество
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={!name.trim() || aiPending}
+                    onClick={proposeDescription}
+                  >
+                    Применить рекомендацию
+                  </Button>
+                </div>
+                {qualityChecked && (
+                  <p className="seller-muted mt-3 text-xs" role="status">
+                    {score === 100
+                      ? "Основные поля заполнены."
+                      : "Заполните отмеченные пункты карточки."}
+                  </p>
+                )}
+              </div>
+            </Panel>
+            <Panel>
+              <div className="seller-panel-body">
+                <span className="seller-bot mb-3">
+                  <Bot size={24} />
+                </span>
+                <h2 className="font-semibold">Помощь от Люси</h2>
+                <p className="seller-muted mt-1 text-xs">
+                  Могу предложить характеристики, описание и ключевые слова по
+                  вашему товару
+                </p>
+                <div className="mt-4 grid gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => {
+                      setAttributeTab("Обязательные");
+                      setShowAllAttributes(true);
+                    }}
+                  >
+                    Подобрать характеристики
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={aiPending || !photos.length}
+                    onClick={fillPhoto}
+                  >
+                    Заполнить по фото
+                  </Button>
+                </div>
+              </div>
+            </Panel>
+          </aside>
+        </div>
+        {notice && (
+          <p role="status" className="mt-4 text-primary">
+            {notice}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="mt-4 text-destructive">
+            {error}
+          </p>
+        )}
+        <div className="seller-form-actions">
+          <Button
+            type="submit"
+            value={product?.status === "published" ? "published" : "pending"}
+            disabled={readingPhoto || saving}
+          >
+            {product?.status === "published"
+              ? "Сохранить"
+              : "Отправить на модерацию"}
+          </Button>
+          <Button
+            type="submit"
+            value="draft"
+            variant="outline"
+            disabled={readingPhoto || saving}
+          >
+            Сохранить черновик
+          </Button>
+          <Button asChild variant="outline">
+            <Link href="/seller/products">Отменить</Link>
+          </Button>
         </div>
       </form>
-    </div>
+    </>
   );
 }
 
 export function EditProduct({ id }: { id: string }) {
-  const { products, ready } = useDemoStore();
+  const { products, ready } = useMarket();
   const product = products.find((item) => item.id === id);
-  if (!ready) return <p role="status">Загрузка товара…</p>;
+  if (!ready)
+    return (
+      <p role="status" className="seller-muted">
+        Загрузка товара…
+      </p>
+    );
   if (product) return <ProductForm key={id} product={product} />;
   return (
     <div className="space-y-3">
-      <h1 className="text-2xl font-semibold">Товар не найден</h1>
-      <Link href="/seller/products" className="underline">К списку товаров</Link>
+      <h1 className="text-xl font-semibold">Товар не найден</h1>
+      <Link href="/seller/products" className="text-primary underline">
+        К списку товаров
+      </Link>
     </div>
   );
 }

@@ -9,7 +9,7 @@ export function ProductPhoto({ photo, name }: { photo: string; name: string }) {
       ) : (
         <span className="flex items-center gap-2 text-sm text-muted-foreground">
           <ImageIcon aria-hidden="true" className="size-4" />
-          Фото пока нет
+          Нет фото
         </span>
       )}
     </div>

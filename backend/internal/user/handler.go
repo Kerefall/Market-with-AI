@@ -31,11 +31,12 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
+		Role     string `json:"role"`
 	}
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	u, err := h.svc.Register(r.Context(), in.Email, in.Password)
+	u, err := h.svc.Register(r.Context(), in.Email, in.Password, in.Role)
 	if err != nil {
 		h.fail(w, err)
 		return

@@ -1,163 +1,207 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
+import { Eye, EyeOff } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { api } from "@/lib/api";
+import "./auth.css";
 
-type FieldName = "firstName" | "lastName" | "login" | "password" | "repeatPassword";
-
-type Field = {
-  name: FieldName;
-  label: string;
-  autoComplete: string;
-  type?: "password";
-  minLength?: number;
-  maxLength: number;
-  hint?: string;
-};
-
-const loginField: Field = {
-  name: "login",
-  label: "Логин",
-  autoComplete: "username",
-  minLength: 3,
-  maxLength: 50,
-  hint: "От 3 до 50 символов, без пробелов.",
-};
-
-const passwordField: Field = {
-  name: "password",
-  label: "Пароль",
-  autoComplete: "current-password",
-  type: "password",
-  maxLength: 128,
-};
-
-const loginFields = [loginField, passwordField];
-
-const registrationFields: Field[] = [
-  { name: "firstName", label: "Имя", autoComplete: "given-name", maxLength: 50 },
-  { name: "lastName", label: "Фамилия", autoComplete: "family-name", maxLength: 50 },
-  loginField,
-  {
-    ...passwordField,
-    autoComplete: "new-password",
-    minLength: 8,
-    hint: "Минимум 8 символов.",
-  },
-  {
-    ...passwordField,
-    name: "repeatPassword",
-    label: "Повтор пароля",
-    autoComplete: "new-password",
-  },
-];
-
-type FieldErrors = Partial<Record<FieldName, string>>;
-
-export function AuthForm({ mode }: { mode: "login" | "register" }) {
-  const isRegistration = mode === "register";
-  const fields = isRegistration ? registrationFields : loginFields;
-  const [errors, setErrors] = useState<FieldErrors>({});
-  const [isValid, setIsValid] = useState(false);
-
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+export function AuthForm({
+  mode,
+  audience = "seller",
+}: {
+  mode: "login" | "register";
+  audience?: "seller" | "buyer";
+}) {
+  const router = useRouter();
+  const shop = useSearchParams().get("shop");
+  const shopSuffix = shop ? "?shop=" + encodeURIComponent(shop) : "";
+  const registering = mode === "register";
+  const buyer = audience === "buyer";
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const [visible, setVisible] = useState(false);
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    const nextErrors: FieldErrors = {};
-
-    for (const field of fields) {
-      const rawValue = String(data.get(field.name) ?? "");
-      const value = field.type === "password" ? rawValue : rawValue.trim();
-
-      if (!value.trim()) {
-        nextErrors[field.name] = "Заполните это поле.";
-      } else if (field.minLength && value.length < field.minLength) {
-        nextErrors[field.name] = `Введите хотя бы ${field.minLength} символов.`;
-      } else if (value.length > field.maxLength) {
-        nextErrors[field.name] = `Максимум ${field.maxLength} символов.`;
-      }
+    const email = String(data.get("email") ?? "").trim();
+    const password = String(data.get("password") ?? "");
+    const next: Record<string, string> = {};
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+      next.email = "Некорректный адрес электронной почты.";
+    if (!password) next.password = "Обязательное поле.";
+    if (registering && password.length < 8)
+      next.password = "Минимум 8 символов.";
+    if (new TextEncoder().encode(password).length > 72)
+      next.password = "Пароль слишком длинный.";
+    setErrors(next);
+    setError("");
+    if (Object.keys(next).length) {
+      (
+        form.elements.namedItem(Object.keys(next)[0]) as HTMLInputElement
+      )?.focus();
+      return;
     }
-
-    const login = String(data.get("login") ?? "").trim();
-    if (!nextErrors.login && /\s/.test(login)) {
-      nextErrors.login = "Логин должен быть без пробелов.";
-    }
-
-    if (
-      isRegistration &&
-      !nextErrors.password &&
-      !nextErrors.repeatPassword &&
-      data.get("password") !== data.get("repeatPassword")
-    ) {
-      nextErrors.repeatPassword = "Пароли не совпадают.";
-    }
-
-    setErrors(nextErrors);
-    const firstError = fields.find(({ name }) => nextErrors[name]);
-    setIsValid(!firstError);
-
-    if (firstError) {
-      const input = form.elements.namedItem(firstError.name);
-      if (input instanceof HTMLInputElement) input.focus();
+    setPending(true);
+    try {
+      const body = JSON.stringify({ email, password, role: audience });
+      if (registering) await api("/auth/register", { method: "POST", body });
+      const result = await api<{ user: { role: string } }>("/auth/login", {
+        method: "POST",
+        body,
+      });
+      const target = new URLSearchParams(window.location.search).get("next");
+      router.replace(
+        target?.startsWith("/") &&
+          !target.startsWith("//") &&
+          (target.startsWith("/catalog") ||
+            target.startsWith("/seller") ||
+            target.startsWith("/admin"))
+          ? target
+          : buyer
+            ? "/catalog/profile" + shopSuffix
+            : result.user.role === "admin"
+              ? "/admin/moderation"
+              : result.user.role === "buyer"
+                ? "/catalog/profile" + shopSuffix
+                : "/seller/overview",
+      );
+      router.refresh();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Не удалось войти.");
+    } finally {
+      setPending(false);
     }
   }
-
+  const base = buyer ? "/buyer" : "";
   return (
-    <main className="mx-auto max-w-sm p-6">
-      <Link href="/seller" className="text-sm underline">К кабинету</Link>
-      <h1 id="auth-title" className="mt-5 text-xl font-semibold">
-        {isRegistration ? "Регистрация" : "Вход"}
-      </h1>
-
-      <form aria-labelledby="auth-title" method="post" onSubmit={handleSubmit} noValidate className="mt-4 space-y-4">
-        {fields.map((field) => {
-          const { name, label, autoComplete, type, maxLength, minLength, hint } = field;
-          const error = errors[name];
-          const message = error ?? hint;
-
-          return (
-            <div key={name}>
-              <label htmlFor={name} className="block text-sm">{label}</label>
+    <main
+      className={"auth-page " + (buyer ? "auth-buyer" : "auth-seller")}
+      aria-label={buyer ? "Аккаунт покупателя" : "Аккаунт владельца магазина"}
+    >
+      <div className="auth-content">
+        <Link
+          href={buyer ? "/catalog/home" + shopSuffix : "/login"}
+          className="auth-logo"
+          aria-label="market"
+        >
+          <Image
+            src="/images/brand/market-auth-white.svg"
+            alt="market"
+            width={182}
+            height={52}
+            priority
+          />
+        </Link>
+        <section className="auth-card">
+          <h1 id="auth-title">{registering ? "Регистрация" : "Вход"}</h1>
+          <form onSubmit={submit} noValidate aria-labelledby="auth-title">
+            <div className="auth-field">
+              <Label htmlFor="email">Электронная почта</Label>
               <Input
-                id={name}
-                name={name}
-                type={type ?? "text"}
-                autoComplete={autoComplete}
+                id="email"
+                name="email"
+                type="email"
+                placeholder="Введите почту"
+                autoComplete="email"
                 required
-                minLength={minLength}
-                maxLength={maxLength}
-                aria-invalid={Boolean(error)}
-                aria-describedby={message ? `${name}-message` : undefined}
+                maxLength={254}
+                disabled={pending}
+                aria-invalid={Boolean(errors.email)}
+                aria-describedby={errors.email ? "email-error" : undefined}
                 onChange={() => {
-                  setErrors((current) => ({ ...current, [name]: undefined }));
-                  setIsValid(false);
+                  setErrors((current) => ({ ...current, email: "" }));
+                  setError("");
                 }}
-                className="mt-1"
               />
-              {message && (
-                <p id={`${name}-message`} className={error ? "mt-1 text-sm text-destructive" : "mt-1 text-sm text-muted-foreground"}>
-                  {message}
+              {errors.email && (
+                <p id="email-error" className="auth-error">
+                  {errors.email}
                 </p>
               )}
             </div>
-          );
-        })}
-
-        <Button type="submit">
-          {isRegistration ? "Зарегистрироваться" : "Войти"}
-        </Button>
-
-        <p role="status" className="text-sm text-gray-700">
-          {isValid && "Поля заполнены корректно. Это проверка формы, подключение к серверу добавим позже."}
-        </p>
-      </form>
-
-      <Link href={isRegistration ? "/login" : "/register"} className="mt-4 inline-block text-sm underline">
-        {isRegistration ? "Уже есть аккаунт? Войти" : "Нет аккаунта? Зарегистрироваться"}
-      </Link>
+            <div className="auth-field">
+              <Label htmlFor="password">
+                {registering ? "Придумайте пароль" : "Пароль"}
+              </Label>
+              <div className="auth-password">
+                <Input
+                  id="password"
+                  name="password"
+                  type={visible ? "text" : "password"}
+                  placeholder={registering ? "Пароль" : "Введите пароль"}
+                  autoComplete={
+                    registering ? "new-password" : "current-password"
+                  }
+                  required
+                  maxLength={72}
+                  disabled={pending}
+                  aria-invalid={Boolean(errors.password)}
+                  aria-describedby={
+                    errors.password
+                      ? "password-error"
+                      : registering
+                        ? "password-hint"
+                        : undefined
+                  }
+                  onChange={() => {
+                    setErrors((current) => ({ ...current, password: "" }));
+                    setError("");
+                  }}
+                />
+                <button
+                  type="button"
+                  aria-label={visible ? "Скрыть пароль" : "Показать пароль"}
+                  aria-pressed={visible}
+                  onClick={() => setVisible((value) => !value)}
+                >
+                  {visible ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+              {registering && !errors.password && (
+                <p id="password-hint" className="auth-hint">
+                  Минимум 8 символов
+                </p>
+              )}
+              {errors.password && (
+                <p id="password-error" className="auth-error">
+                  {errors.password}
+                </p>
+              )}
+            </div>
+            {error && (
+              <p role="alert" className="auth-error">
+                {error}
+              </p>
+            )}
+            <Button type="submit" disabled={pending}>
+              {pending ? "Подождите..." : registering ? "Регистрация" : "Войти"}
+            </Button>
+          </form>
+          <p className="auth-switch">
+            {registering ? "Уже есть аккаунт? " : "Нет аккаунта? "}
+            <Link
+              href={
+                base +
+                (registering ? "/login" : "/register") +
+                (buyer ? shopSuffix : "")
+              }
+            >
+              {registering ? "Войти" : "Зарегистрироваться"}
+            </Link>
+          </p>
+        </section>
+        <Link href={"/catalog/home" + shopSuffix} className="auth-back">
+          {buyer ? "Продолжить без регистрации" : "Перейти в магазин"}
+        </Link>
+      </div>
     </main>
   );
 }

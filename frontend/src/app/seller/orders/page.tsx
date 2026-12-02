@@ -1,15 +1,8 @@
 import type { Metadata } from "next";
-import { SectionPlaceholder } from "@/components/seller/section-placeholder";
+import { OrderList } from "@/components/seller/order-list";
 
-export const metadata: Metadata = {
-  title: "Заказы",
-};
+export const metadata: Metadata = { title: "Заказы" };
 
-export default function OrdersPage() {
-  return (
-    <SectionPlaceholder
-      title="Заказы"
-      description="Здесь появятся статусы заказов, фильтры и данные покупателя."
-    />
-  );
+export default function Page() {
+  return <OrderList />;
 }

@@ -55,7 +55,7 @@ func priceUser(name, category, description string, st priceStats) string {
 // Резервные тексты демо-режима (когда ИИ-провайдер не подключён).
 func fallbackDescription(name, category string, attrs []Attribute) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s — практичный выбор", name)
+	fmt.Fprintf(&b, "%s - практичный выбор", name)
 	if category != "" {
 		fmt.Fprintf(&b, " в категории «%s»", category)
 	}
@@ -64,16 +64,15 @@ func fallbackDescription(name, category string, attrs []Attribute) string {
 		b.WriteString(" Основные характеристики: ")
 		parts := make([]string, 0, len(attrs))
 		for _, a := range attrs {
-			parts = append(parts, fmt.Sprintf("%s — %s", a.Name, a.Value))
+			parts = append(parts, fmt.Sprintf("%s: %s", a.Name, a.Value))
 		}
 		b.WriteString(strings.Join(parts, "; "))
 		b.WriteString(".")
 	}
-	b.WriteString(" (Демо-режим ИИ: подключите LLM_API_URL для настоящей генерации.)")
 	return b.String()
 }
 
 func fallbackPrice(st priceStats) string {
 	return fmt.Sprintf("На площадке найдено похожих товаров: %d. Цены от %.2f до %.2f, средняя %.2f. "+
-		"Рекомендуем ориентироваться на %.2f. (Демо-режим ИИ.)", st.Count, st.Min, st.Max, st.Avg, st.Suggested)
+		"Рекомендуемая цена: %.2f.", st.Count, st.Min, st.Max, st.Avg, st.Suggested)
 }

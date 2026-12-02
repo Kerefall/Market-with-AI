@@ -14,9 +14,10 @@ type Config struct {
 	LLMURL   string
 	LLMKey   string
 	LLMModel string
-	// CloudPayments (платёжный виджет). Если пусто, остаётся тестовая оплата без реальных денег.
-	CPPublicID  string
-	CPAPISecret string
+	// CloudPayments: без ключей онлайн-оплата недоступна.
+	CPPublicID   string
+	CPAPISecret  string
+	CPPublicDemo bool
 }
 
 func Load() (*Config, error) {
@@ -29,8 +30,9 @@ func Load() (*Config, error) {
 		LLMKey:      os.Getenv("LLM_API_KEY"),
 		LLMModel:    getenv("LLM_MODEL", "gpt-4o-mini"),
 
-		CPPublicID:  os.Getenv("CLOUDPAYMENTS_PUBLIC_ID"),
-		CPAPISecret: os.Getenv("CLOUDPAYMENTS_API_SECRET"),
+		CPPublicID:   os.Getenv("CLOUDPAYMENTS_PUBLIC_ID"),
+		CPAPISecret:  os.Getenv("CLOUDPAYMENTS_API_SECRET"),
+		CPPublicDemo: os.Getenv("CLOUDPAYMENTS_PUBLIC_DEMO") == "true",
 	}
 	if c.DatabaseURL == "" {
 		return nil, errors.New("DATABASE_URL is not set")

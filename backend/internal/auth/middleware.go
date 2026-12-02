@@ -3,11 +3,45 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"net/http"
 	"strings"
 )
 
 type ctxKey struct{}
+
+// Проверяем актуальный доступ в БД, чтобы блокировка и смена роли действовали сразу.
+func ValidateUser(pool *pgxpool.Pool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			claims := FromContext(r.Context())
+			if claims == nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+			var role string
+			var blocked bool
+			err := pool.QueryRow(r.Context(), "SELECT r.name,u.is_blocked FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=$1", claims.UserID).Scan(&role, &blocked)
+			if err != nil || blocked || role != claims.Role {
+				writeErr(w, http.StatusUnauthorized, "invalid or expired token")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func Optional(secret string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			Authenticate(secret)(next).ServeHTTP(w, r)
+		})
+	}
+}
 
 func writeErr(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")

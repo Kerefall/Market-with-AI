@@ -1,15 +1,8 @@
 import type { Metadata } from "next";
-import { SectionPlaceholder } from "@/components/seller/section-placeholder";
+import { AssistantChat } from "@/components/seller/assistant-chat";
 
-export const metadata: Metadata = {
-  title: "ИИ-помощник",
-};
+export const metadata: Metadata = { title: "ИИ-помощник Люся" };
 
-export default function AssistantPage() {
-  return (
-    <SectionPlaceholder
-      title="ИИ-помощник"
-      description="Здесь появятся создание карточки по фото, тексты и SEO, проверка карточки, подсказка цены, аналитика словами и чат-помощник."
-    />
-  );
+export default function Page() {
+  return <AssistantChat />;
 }

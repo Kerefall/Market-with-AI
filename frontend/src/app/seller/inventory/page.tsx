@@ -1,15 +1,8 @@
 import type { Metadata } from "next";
-import { SectionPlaceholder } from "@/components/seller/section-placeholder";
+import { Inventory } from "@/components/seller/inventory";
 
-export const metadata: Metadata = {
-  title: "Склад",
-};
+export const metadata: Metadata = { title: "Склад" };
 
-export default function InventoryPage() {
-  return (
-    <SectionPlaceholder
-      title="Склад"
-      description="Здесь появятся остатки товаров и уведомления о низком запасе."
-    />
-  );
+export default function Page() {
+  return <Inventory />;
 }

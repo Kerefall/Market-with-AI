@@ -25,11 +25,19 @@ type Image struct {
 }
 
 type Attribute struct {
+	Group string `json:"group"`
 	Name  string `json:"name"`
 	Value string `json:"value"`
 }
 
 type Product struct {
+	VariantRows []Variant `json:"variant_rows"`
+	SKU         string    `json:"sku"`
+	Brand       string    `json:"brand"`
+	Details     string    `json:"details"`
+	Tags        string    `json:"tags"`
+	Variants    string    `json:"variants"`
+
 	ID          int64       `json:"id"`
 	ShopID      int64       `json:"shop_id"`
 	CategoryID  *int64      `json:"category_id"`
@@ -45,14 +53,14 @@ type Product struct {
 	Attributes  []Attribute `json:"attributes"`
 }
 
-const productCols = "p.id, p.shop_id, p.category_id, p.name, p.description, p.price::float8, p.stock, p.status, p.is_hidden, p.created_at, p.updated_at"
+const productCols = "p.id, p.shop_id, p.category_id, p.name, p.description, p.price::float8, p.stock, p.status, p.is_hidden, p.created_at, p.updated_at, p.sku, p.brand, p.details, p.tags, p.variants, p.variant_rows"
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanProduct(s scanner) (*Product, error) {
 	var p Product
 	err := s.Scan(&p.ID, &p.ShopID, &p.CategoryID, &p.Name, &p.Description, &p.Price,
-		&p.Stock, &p.Status, &p.IsHidden, &p.CreatedAt, &p.UpdatedAt)
+		&p.Stock, &p.Status, &p.IsHidden, &p.CreatedAt, &p.UpdatedAt, &p.SKU, &p.Brand, &p.Details, &p.Tags, &p.Variants, &p.VariantRows)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +102,7 @@ func (h *Handler) loadExtras(ctx context.Context, items []*Product) error {
 	}
 
 	rows, err = h.pool.Query(ctx,
-		`SELECT product_id, name, value FROM product_attributes
+		`SELECT product_id, name, value, group_name FROM product_attributes
 		 WHERE product_id = ANY($1) ORDER BY product_id, id`, ids)
 	if err != nil {
 		return err
@@ -102,7 +110,7 @@ func (h *Handler) loadExtras(ctx context.Context, items []*Product) error {
 	for rows.Next() {
 		var pid int64
 		var a Attribute
-		if err := rows.Scan(&pid, &a.Name, &a.Value); err != nil {
+		if err := rows.Scan(&pid, &a.Name, &a.Value, &a.Group); err != nil {
 			rows.Close()
 			return err
 		}
@@ -131,6 +139,14 @@ func (h *Handler) own(ctx context.Context, shopID, id int64) (*Product, error) {
 // ---------- Селлер ----------
 
 type productInput struct {
+	VariantRows *[]Variant `json:"variant_rows"`
+	Status      *string    `json:"status"`
+	SKU         *string    `json:"sku"`
+	Brand       *string    `json:"brand"`
+	Details     *string    `json:"details"`
+	Tags        *string    `json:"tags"`
+	Variants    *string    `json:"variants"`
+
 	CategoryID  *int64       `json:"category_id"`
 	Name        *string      `json:"name"`
 	Description *string      `json:"description"`
@@ -141,6 +157,25 @@ type productInput struct {
 }
 
 func (in *productInput) validate() string {
+	if in.VariantRows != nil {
+		if msg := validateVariants(*in.VariantRows); msg != "" {
+			return msg
+		}
+		if len(*in.VariantRows) > 0 {
+			price, stock := VariantTotals(*in.VariantRows)
+			in.Price = &price
+			in.Stock = &stock
+		}
+	}
+
+	if in.Status != nil && *in.Status != "draft" && *in.Status != "pending" {
+		return "status must be draft or pending"
+	}
+	if in.SKU != nil {
+		value := strings.TrimSpace(*in.SKU)
+		in.SKU = &value
+	}
+
 	if in.Name != nil {
 		n := strings.TrimSpace(*in.Name)
 		if n == "" {
@@ -178,6 +213,27 @@ func (in *productInput) validate() string {
 }
 
 func replaceExtras(ctx context.Context, tx pgx.Tx, id int64, in *productInput) error {
+	if in.VariantRows != nil {
+		ids := []string{}
+		for _, v := range *in.VariantRows {
+			ids = append(ids, v.ID)
+		}
+		if len(ids) == 0 {
+			ids = append(ids, "")
+		}
+		var active bool
+		err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM order_items oi JOIN orders o ON o.id=oi.order_id WHERE oi.product_id=$1 AND NOT(oi.variant_id=ANY($2)) AND o.status NOT IN ('cancelled','delivered'))", id, ids).Scan(&active)
+		if err != nil {
+			return err
+		}
+		if active {
+			return errors.New("variant has active orders")
+		}
+		if _, err = tx.Exec(ctx, "UPDATE products SET variant_rows=$2 WHERE id=$1", id, *in.VariantRows); err != nil {
+			return err
+		}
+	}
+
 	if in.Images != nil {
 		if _, err := tx.Exec(ctx, "DELETE FROM product_images WHERE product_id = $1", id); err != nil {
 			return err
@@ -195,7 +251,7 @@ func replaceExtras(ctx context.Context, tx pgx.Tx, id int64, in *productInput) e
 		}
 		for _, a := range *in.Attributes {
 			if _, err := tx.Exec(ctx,
-				"INSERT INTO product_attributes (product_id, name, value) VALUES ($1, $2, $3)", id, a.Name, a.Value); err != nil {
+				"INSERT INTO product_attributes (product_id, name, value, group_name) VALUES ($1, $2, $3, $4)", id, a.Name, a.Value, a.Group); err != nil {
 				return err
 			}
 		}
@@ -239,9 +295,13 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 
 	var id int64
 	err = tx.QueryRow(ctx,
-		`INSERT INTO products (shop_id, category_id, name, description, price, stock)
-		 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-		shopID, in.CategoryID, *in.Name, desc, *in.Price, stock).Scan(&id)
+		`INSERT INTO products (shop_id, category_id, name, description, price, stock, sku, brand, details, tags, variants, status)
+ VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7,''), COALESCE($8,''), COALESCE($9,''), COALESCE($10,''), COALESCE($11,''), COALESCE($12,'pending')) RETURNING id`,
+		shopID, in.CategoryID, *in.Name, desc, *in.Price, stock, in.SKU, in.Brand, in.Details, in.Tags, in.Variants, in.Status).Scan(&id)
+	if httpx.PgCode(err) == "23505" {
+		httpx.Error(w, http.StatusConflict, "sku already exists")
+		return
+	}
 	if httpx.PgCode(err) == "23503" {
 		httpx.Error(w, http.StatusBadRequest, "unknown category")
 		return
@@ -251,8 +311,18 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := replaceExtras(ctx, tx, id, &in); err != nil {
+		if err.Error() == "variant has active orders" {
+			httpx.Error(w, 409, err.Error())
+			return
+		}
 		httpx.Internal(w, err)
 		return
+	}
+	if stock > 0 {
+		if _, err := tx.Exec(ctx, "INSERT INTO stock_movements (shop_id,product_id,delta,kind,note) VALUES ($1,$2,$3,'receipt','Начальный остаток')", shopID, id, stock); err != nil {
+			httpx.Internal(w, err)
+			return
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		httpx.Internal(w, err)
@@ -356,6 +426,15 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 
+	var oldStock int
+	if err := tx.QueryRow(ctx, "SELECT stock FROM products WHERE id=$1 AND shop_id=$2 AND deleted_at IS NULL FOR UPDATE", id, shopID).Scan(&oldStock); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			httpx.Error(w, http.StatusNotFound, "product not found")
+		} else {
+			httpx.Internal(w, err)
+		}
+		return
+	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE products SET
 		   category_id = COALESCE($3, category_id),
@@ -363,9 +442,19 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		   description = COALESCE($5, description),
 		   price       = COALESCE($6, price),
 		   stock       = COALESCE($7, stock),
+		   sku = COALESCE($8, sku),
+		   brand = COALESCE($9, brand),
+		   details = COALESCE($10, details),
+		   tags = COALESCE($11, tags),
+		   variants = COALESCE($12, variants),
+		   status = COALESCE($13, status),
 		   updated_at  = now()
 		 WHERE id = $1 AND shop_id = $2 AND deleted_at IS NULL`,
-		id, shopID, in.CategoryID, in.Name, in.Description, in.Price, in.Stock)
+		id, shopID, in.CategoryID, in.Name, in.Description, in.Price, in.Stock, in.SKU, in.Brand, in.Details, in.Tags, in.Variants, in.Status)
+	if httpx.PgCode(err) == "23505" {
+		httpx.Error(w, http.StatusConflict, "sku already exists")
+		return
+	}
 	if httpx.PgCode(err) == "23503" {
 		httpx.Error(w, http.StatusBadRequest, "unknown category")
 		return
@@ -379,8 +468,18 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := replaceExtras(ctx, tx, id, &in); err != nil {
+		if err.Error() == "variant has active orders" {
+			httpx.Error(w, 409, err.Error())
+			return
+		}
 		httpx.Internal(w, err)
 		return
+	}
+	if in.Stock != nil && *in.Stock != oldStock {
+		if _, err := tx.Exec(ctx, "INSERT INTO stock_movements (shop_id,product_id,delta,kind,note) VALUES ($1,$2,$3,'adjustment','Изменение в карточке товара')", shopID, id, *in.Stock-oldStock); err != nil {
+			httpx.Internal(w, err)
+			return
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		httpx.Internal(w, err)
@@ -450,47 +549,8 @@ func (h *Handler) setHidden(hidden bool) http.HandlerFunc {
 func (h *Handler) Hide() http.HandlerFunc { return h.setHidden(true) }
 func (h *Handler) Show() http.HandlerFunc { return h.setHidden(false) }
 
-func (h *Handler) SetStock(w http.ResponseWriter, r *http.Request) {
-	shopID, ok := shop.SellerShopID(w, r, h.pool)
-	if !ok {
-		return
-	}
-	id, ok := httpx.IDParam(w, r, "id")
-	if !ok {
-		return
-	}
-	var in struct {
-		Stock *int `json:"stock"`
-	}
-	if !httpx.Decode(w, r, &in) {
-		return
-	}
-	if in.Stock == nil || *in.Stock < 0 {
-		httpx.Error(w, http.StatusBadRequest, "stock must be a number >= 0")
-		return
-	}
-	tag, err := h.pool.Exec(r.Context(),
-		"UPDATE products SET stock = $3, updated_at = now() WHERE id = $1 AND shop_id = $2 AND deleted_at IS NULL",
-		id, shopID, *in.Stock)
-	if err != nil {
-		httpx.Internal(w, err)
-		return
-	}
-	if tag.RowsAffected() == 0 {
-		httpx.Error(w, http.StatusNotFound, "product not found")
-		return
-	}
-	p, err := h.own(r.Context(), shopID, id)
-	if err != nil {
-		httpx.Internal(w, err)
-		return
-	}
-	httpx.JSON(w, http.StatusOK, p)
-}
+func (h *Handler) SetStock(w http.ResponseWriter, r *http.Request) { h.updateStock(w, r, true) }
 
-// ---------- Публичный каталог (покупатель без аккаунта) ----------
-
-// Видимый товар: опубликован, не скрыт, не удалён, магазин одобрен.
 const visible = "p.deleted_at IS NULL AND p.status = 'published' AND NOT p.is_hidden AND s.status = 'approved'"
 
 func (h *Handler) PublicList(w http.ResponseWriter, r *http.Request) {
@@ -498,7 +558,10 @@ func (h *Handler) PublicList(w http.ResponseWriter, r *http.Request) {
 	qp := r.URL.Query()
 
 	// Нулевой остаток = товар автоматически скрыт из каталога.
-	where := []string{visible, "p.stock > 0"}
+	where := []string{visible}
+	if qp.Get("in_stock") != "all" {
+		where = append(where, "p.stock > 0")
+	}
 	args := []any{}
 	add := func(cond string, v any) {
 		args = append(args, v)

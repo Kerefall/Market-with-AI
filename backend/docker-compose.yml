@@ -6,12 +6,18 @@ services:
       POSTGRES_PASSWORD: shop
       POSTGRES_DB: shopai
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       # SQL выполняется автоматически при первом создании БД (по алфавиту)
       - ./migrations/0001_init.up.sql:/docker-entrypoint-initdb.d/0001_init.sql:ro
       - ./migrations/0002_demo.sql:/docker-entrypoint-initdb.d/0002_demo.sql:ro
+      - ./migrations/0003_cloudpayments.sql:/docker-entrypoint-initdb.d/0003_cloudpayments.sql:ro
+      - ./migrations/0004_frontend.up.sql:/docker-entrypoint-initdb.d/0004_frontend.sql:ro
+      - ./migrations/0005_delivery_method.up.sql:/docker-entrypoint-initdb.d/0005_delivery_method.sql:ro
+      - ./migrations/0006_connected_ui.up.sql:/docker-entrypoint-initdb.d/0006_connected_ui.sql:ro
+      - ./migrations/0007_shop_events.up.sql:/docker-entrypoint-initdb.d/0007_shop_events.sql:ro
+      - ./migrations/0008_checkout_requests.up.sql:/docker-entrypoint-initdb.d/0008_checkout_requests.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U shop -d shopai"]
       interval: 3s
@@ -24,16 +30,23 @@ services:
       PORT: "8080"
       DATABASE_URL: postgres://shop:shop@db:5432/shopai?sslmode=disable
       JWT_SECRET: dev-secret-change-me-please-32chars
-      CORS_ORIGIN: "*"
+      CORS_ORIGIN: "http://127.0.0.1:3000"
+      UPLOAD_DIR: /uploads
       # ИИ: раскомментируйте и укажите ключ, иначе работает демо-режим
-      # LLM_API_URL: https://api.openai.com/v1
-      # LLM_API_KEY: sk-...
-      # LLM_MODEL: 
+      LLM_API_URL: ${LLM_API_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      CLOUDPAYMENTS_PUBLIC_ID: ${CLOUDPAYMENTS_PUBLIC_ID:-}
+      CLOUDPAYMENTS_API_SECRET: ${CLOUDPAYMENTS_API_SECRET:-}
+      CLOUDPAYMENTS_PUBLIC_DEMO: ${CLOUDPAYMENTS_PUBLIC_DEMO:-false}
+    volumes:
+      - uploads:/uploads
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     depends_on:
       db:
         condition: service_healthy
 
 volumes:
   pgdata:
+  uploads:
