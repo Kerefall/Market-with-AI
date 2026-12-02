@@ -1,5 +1,3 @@
-BEGIN;
-
 INSERT INTO roles (name) VALUES ('buyer') ON CONFLICT (name) DO NOTHING;
 ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT '';
@@ -85,5 +83,3 @@ CREATE TABLE assistant_messages (
 );
 ALTER TABLE ai_requests DROP CONSTRAINT ai_requests_type_check;
 ALTER TABLE ai_requests ADD CONSTRAINT ai_requests_type_check CHECK(type IN ('description','price','chat','photo'));
-
-COMMIT;

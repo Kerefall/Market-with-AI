@@ -9,15 +9,7 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-      # SQL выполняется автоматически при первом создании БД (по алфавиту)
-      - ./migrations/0001_init.up.sql:/docker-entrypoint-initdb.d/0001_init.sql:ro
-      - ./migrations/0002_demo.sql:/docker-entrypoint-initdb.d/0002_demo.sql:ro
-      - ./migrations/0003_cloudpayments.sql:/docker-entrypoint-initdb.d/0003_cloudpayments.sql:ro
-      - ./migrations/0004_frontend.up.sql:/docker-entrypoint-initdb.d/0004_frontend.sql:ro
-      - ./migrations/0005_delivery_method.up.sql:/docker-entrypoint-initdb.d/0005_delivery_method.sql:ro
-      - ./migrations/0006_connected_ui.up.sql:/docker-entrypoint-initdb.d/0006_connected_ui.sql:ro
-      - ./migrations/0007_shop_events.up.sql:/docker-entrypoint-initdb.d/0007_shop_events.sql:ro
-      - ./migrations/0008_checkout_requests.up.sql:/docker-entrypoint-initdb.d/0008_checkout_requests.sql:ro
+      # Миграции из ./migrations накатывает сам API при старте (таблица schema_migrations).
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U shop -d shopai"]
       interval: 3s

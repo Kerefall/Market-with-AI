@@ -13,6 +13,7 @@ import (
 	"shopai/internal/config"
 	"shopai/internal/db"
 	"shopai/internal/httpapi"
+	"shopai/migrations"
 )
 
 func main() {
@@ -30,6 +31,10 @@ func main() {
 	}
 	defer pool.Close()
 	log.Println("connected to database")
+
+	if err := db.Migrate(ctx, pool, migrations.FS); err != nil {
+		log.Fatalf("migrate: %v", err)
+	}
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,

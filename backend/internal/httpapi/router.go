@@ -21,6 +21,7 @@ import (
 	"shopai/internal/order"
 	"shopai/internal/payment"
 	"shopai/internal/promotion"
+	"shopai/internal/ratelimit"
 	"shopai/internal/review"
 	"shopai/internal/shop"
 	"shopai/internal/upload"
@@ -29,7 +30,24 @@ import (
 
 func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.RealIP, middleware.Logger, middleware.Recoverer, cors(cfg.CORSOrigin))
+	r.Use(middleware.RequestID, realIP(cfg.TrustedProxies), middleware.Logger, middleware.Recoverer, cors(cfg.CORSOrigin))
+
+	// Лимиты частоты запросов для публичных методов, которые можно перебирать или заспамить.
+	limit := func(n int, per time.Duration, key ratelimit.KeyFunc) func(http.Handler) http.Handler {
+		if !cfg.RateLimit {
+			return func(h http.Handler) http.Handler { return h }
+		}
+		return ratelimit.New(n, per).Middleware(key)
+	}
+	loginByIP := limit(10, time.Minute, ratelimit.ByIP)
+	loginByEmail := limit(20, 15*time.Minute, loginEmailKey)
+	registerByIP := limit(10, time.Hour, ratelimit.ByIP)
+	eventsByIP := limit(120, time.Minute, ratelimit.ByIP)
+	ordersByIP := limit(20, time.Minute, ratelimit.ByIP)
+	quoteByIP := limit(30, time.Minute, ratelimit.ByIP)
+	// Один общий лимит на поиск заказа по номеру и операции оплаты: мешает перебирать номера заказов.
+	orderLookupByIP := limit(60, time.Minute, ratelimit.ByIP)
+	reviewsByIP := limit(10, time.Minute, ratelimit.ByIP)
 
 	userH := user.NewHandler(user.NewService(user.NewRepository(pool), cfg.JWTSecret))
 	shopH := shop.NewHandler(pool)
@@ -68,26 +86,27 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 	r.Route("/api", func(r chi.Router) {
 		// --- Публичные методы (покупатель без аккаунта) ---
 		r.Get("/uploads/{name}", uploadH.Get)
-		r.Post("/auth/register", userH.Register)
-		r.Post("/auth/login", userH.Login)
+		r.With(registerByIP).Post("/auth/register", userH.Register)
+		r.With(loginByIP, loginByEmail).Post("/auth/login", userH.Login)
 
 		r.Get("/catalog/products", catalogH.PublicList)
 		r.Get("/catalog/products/{id}", catalogH.PublicGet)
 		r.Get("/catalog/categories", catalogH.Categories)
-		r.Post("/catalog/events", analyticsH.Event)
+		r.With(eventsByIP).Post("/catalog/events", analyticsH.Event)
 		r.Get("/catalog/shops/{id}", shopH.Public)
 
 		r.Get("/payments/config", payH.Config)
-		r.With(auth.Optional(cfg.JWTSecret), auth.ValidateUser(pool)).Post("/orders", orderH.Create)
+		r.With(ordersByIP, auth.Optional(cfg.JWTSecret), auth.ValidateUser(pool)).Post("/orders", orderH.Create)
 		r.With(auth.Optional(cfg.JWTSecret), auth.ValidateUser(pool)).Get("/catalog/products/{id}/reviews", reviewH.List)
-		r.Post("/promotions/quote", promotionH.Quote)
-		r.Get("/orders/{number}", orderH.Track)
+		r.With(quoteByIP).Post("/promotions/quote", promotionH.Quote)
+		r.With(orderLookupByIP).Get("/orders/{number}", orderH.Track)
 
-		r.Get("/orders/{number}/payment-intent", payH.Intent)
-		r.Post("/orders/{number}/payment/verify", payH.Verify)
+		r.With(orderLookupByIP).Get("/orders/{number}/payment-intent", payH.Intent)
+		r.With(orderLookupByIP).Post("/orders/{number}/payment/verify", payH.Verify)
 		if payH.PublicDemoEnabled() {
-			r.Post("/orders/{number}/payment/demo-complete", payH.DemoComplete)
+			r.With(orderLookupByIP).Post("/orders/{number}/payment/demo-complete", payH.DemoComplete)
 		}
+		// Уведомления CloudPayments приходят с серверов провайдера и проверяются по подписи, их не ограничиваем.
 		r.Post("/payments/cloudpayments/check", payH.Check)
 		r.Post("/payments/cloudpayments/pay", payH.Pay)
 		r.Post("/payments/cloudpayments/fail", payH.Fail)
@@ -105,7 +124,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 			r.Delete("/buyer/favorites/{id}", buyerH.Favorites)
 			r.Get("/buyer/orders", orderH.Mine)
 			r.Post("/buyer/orders/{number}/cancel", orderH.CancelMine)
-			r.Post("/catalog/products/{id}/reviews", reviewH.Save)
+			r.With(reviewsByIP).Post("/catalog/products/{id}/reviews", reviewH.Save)
 
 			// Селлер
 			r.Group(func(r chi.Router) {

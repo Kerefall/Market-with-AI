@@ -27,6 +27,9 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   if (contentType) headers.set("content-type", contentType);
   const shop = request.headers.get("x-shop-id");
   if (shop && /^\d+$/.test(shop)) headers.set("x-shop-id", shop);
+  // IP клиента для лимитов бэкенда; без него все посетители выглядели бы как один адрес сервера Next.
+  const clientIp = request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+  if (clientIp) headers.set("x-real-ip", clientIp);
   const token = request.cookies.get(cookieName)?.value;
   if (token) headers.set("authorization", "Bearer " + token);
   try {
