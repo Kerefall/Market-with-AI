@@ -25,6 +25,8 @@ type Config struct {
 	CPPublicDemo bool
 	// Лимиты частоты запросов (RATE_LIMIT=off отключает, например для нагрузочных тестов).
 	RateLimit bool
+	// IP_RATE_LIMIT=off отключает только лимиты по IP (если прокси хостинга не передаёт адрес посетителя).
+	IPRateLimit bool
 	// Сети прокси, которым разрешено передавать IP клиента в X-Real-IP / X-Forwarded-For.
 	TrustedProxies []*net.IPNet
 	// Через сколько неоплаченный заказ отменяется (только при включённой онлайн-оплате). 0 — никогда.
@@ -33,6 +35,8 @@ type Config struct {
 	AppURL string
 	// SMTP для писем. Без SMTP_HOST письма только пишутся в лог.
 	SMTPHost, SMTPPort, SMTPUser, SMTPPassword, SMTPFrom string
+	// Ключ HTTP API Brevo: если задан, письма идут через него, а не через SMTP.
+	BrevoAPIKey string
 	// Остаток, ниже которого продавцу приходит письмо «товар заканчивается». 0 — не предупреждать.
 	LowStockThreshold int
 	// Сколько хранить отправленные письма и прочие служебные записи перед автоочисткой.
@@ -61,6 +65,7 @@ func Load() (*Config, error) {
 		CPAPISecret:  os.Getenv("CLOUDPAYMENTS_API_SECRET"),
 		CPPublicDemo: os.Getenv("CLOUDPAYMENTS_PUBLIC_DEMO") == "true",
 		RateLimit:    os.Getenv("RATE_LIMIT") != "off",
+		IPRateLimit:  os.Getenv("IP_RATE_LIMIT") != "off",
 
 		AppURL:       getenv("APP_URL", "http://127.0.0.1:3000"),
 		SMTPHost:     os.Getenv("SMTP_HOST"),
@@ -68,6 +73,7 @@ func Load() (*Config, error) {
 		SMTPUser:     os.Getenv("SMTP_USER"),
 		SMTPPassword: os.Getenv("SMTP_PASSWORD"),
 		SMTPFrom:     getenv("SMTP_FROM", "Market <no-reply@market.local>"),
+		BrevoAPIKey:  os.Getenv("BREVO_API_KEY"),
 	}
 	for _, cidr := range strings.Split(getenv("TRUSTED_PROXIES", defaultTrustedProxies), ",") {
 		if cidr = strings.TrimSpace(cidr); cidr == "" || cidr == "none" {

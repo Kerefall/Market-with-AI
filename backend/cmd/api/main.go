@@ -42,7 +42,10 @@ func main() {
 
 	notify.SetAppURL(cfg.AppURL)
 	var mailer notify.Mailer = notify.LogMailer{}
-	if cfg.SMTPHost != "" {
+	if cfg.BrevoAPIKey != "" {
+		mailer = notify.BrevoMailer{APIKey: cfg.BrevoAPIKey, From: cfg.SMTPFrom}
+		log.Printf("notify: письма через API Brevo от %s", cfg.SMTPFrom)
+	} else if cfg.SMTPHost != "" {
 		mailer = notify.SMTPMailer{Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser, Password: cfg.SMTPPassword, From: cfg.SMTPFrom}
 		log.Printf("notify: письма через SMTP %s:%s", cfg.SMTPHost, cfg.SMTPPort)
 	} else {

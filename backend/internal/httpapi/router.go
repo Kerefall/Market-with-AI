@@ -40,21 +40,27 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 		}
 		return ratelimit.New(n, per).Middleware(key)
 	}
-	loginByIP := limit(10, time.Minute, clientIPKey)
+	// IP_RATE_LIMIT=off: прокси хостинга подставляет адрес сервера фронтенда, общий для всех посетителей
+	// (так на Render). Лимиты по email и по пользователю при этом продолжают работать.
+	ipKey := clientIPKey
+	if !cfg.IPRateLimit {
+		ipKey = func(*http.Request) string { return "" }
+	}
+	loginByIP := limit(10, time.Minute, ipKey)
 	loginByEmail := limit(20, 15*time.Minute, loginEmailKey)
-	registerByIP := limit(10, time.Hour, clientIPKey)
-	eventsByIP := limit(120, time.Minute, clientIPKey)
-	ordersByIP := limit(20, time.Minute, clientIPKey)
-	quoteByIP := limit(30, time.Minute, clientIPKey)
+	registerByIP := limit(10, time.Hour, ipKey)
+	eventsByIP := limit(120, time.Minute, ipKey)
+	ordersByIP := limit(20, time.Minute, ipKey)
+	quoteByIP := limit(30, time.Minute, ipKey)
 	// Один общий лимит на поиск заказа по номеру и операции оплаты: мешает перебирать номера заказов.
-	orderLookupByIP := limit(60, time.Minute, clientIPKey)
-	reviewsByIP := limit(10, time.Minute, clientIPKey)
+	orderLookupByIP := limit(60, time.Minute, ipKey)
+	reviewsByIP := limit(10, time.Minute, ipKey)
 	// Выжимка отзывов обычно берётся из кеша, но промах кеша вызывает ИИ, поэтому лимит тоже нужен.
-	summaryByIP := limit(60, time.Minute, clientIPKey)
+	summaryByIP := limit(60, time.Minute, ipKey)
 	// Восстановление пароля: не больше 3 писем в час на один адрес, чтобы им нельзя было заспамить ящик.
-	forgotByIP := limit(10, time.Hour, clientIPKey)
+	forgotByIP := limit(10, time.Hour, ipKey)
 	forgotByEmail := limit(3, time.Hour, loginEmailKey)
-	resetByIP := limit(10, time.Minute, clientIPKey)
+	resetByIP := limit(10, time.Minute, ipKey)
 	// Смена пароля требует текущий пароль: ограничиваем подбор по угнанной сессии.
 	changePasswordByUser := limit(10, 15*time.Minute, func(r *http.Request) string {
 		if c := auth.FromContext(r.Context()); c != nil {
@@ -65,7 +71,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 
 	userH := user.NewHandler(user.NewService(user.NewRepository(pool), cfg.JWTSecret))
 	shopH := shop.NewHandler(pool)
-	uploadH := upload.NewHandler()
+	uploadH := upload.NewHandler(pool)
 	catalogH := catalog.NewHandler(pool)
 	orderH := order.NewHandler(pool)
 	payH := payment.NewHandler(pool, cfg.CPPublicID, cfg.CPAPISecret)

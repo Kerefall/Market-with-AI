@@ -1,0 +1,44 @@
+# Render Blueprint: бэкенд и фронтенд на бесплатном тарифе. База — Neon (см. deploy/README.md).
+# Значения с sync: false Render спросит при создании Blueprint.
+services:
+  - type: web
+    name: market-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false # строка подключения Neon БЕЗ -pooler в адресе
+      - key: JWT_SECRET
+        generateValue: true
+      - key: APP_URL
+        sync: false # адрес фронтенда, например https://market-web.onrender.com
+      - key: CORS_ORIGIN
+        sync: false # тот же адрес фронтенда
+      - key: BREVO_API_KEY
+        sync: false
+      - key: SMTP_FROM
+        sync: false # Market <адрес, подтверждённый в Brevo>
+      # Прокси Render передаёт IP сервера фронтенда, общий для всех посетителей.
+      - key: IP_RATE_LIMIT
+        value: "off"
+      - key: LLM_API_URL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+
+  - type: web
+    name: market-web
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./deploy/frontend.Dockerfile
+    dockerContext: ./frontend
+    envVars:
+      - key: BACKEND_URL
+        sync: false # адрес бэкенда, например https://market-api.onrender.com
