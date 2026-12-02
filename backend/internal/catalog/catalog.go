@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -567,8 +568,15 @@ func (h *Handler) PublicList(w http.ResponseWriter, r *http.Request) {
 		args = append(args, v)
 		where = append(where, strings.ReplaceAll(cond, "?", "$"+strconv.Itoa(len(args))))
 	}
+	rank := ""
 	if q := strings.TrimSpace(qp.Get("q")); q != "" {
-		add("(p.name ILIKE ? OR p.description ILIKE ?)", "%"+likeEscape(q)+"%")
+		// Морфология через search_vector; подстрока — для недонабранных слов и артикулов.
+		args = append(args, q, "%"+likeEscape(q)+"%")
+		tq := fmt.Sprintf("websearch_to_tsquery('russian', $%d)", len(args)-1)
+		like := "$" + strconv.Itoa(len(args))
+		where = append(where, "(p.search_vector @@ "+tq+" OR p.name ILIKE "+like+" OR p.description ILIKE "+like+" OR p.sku ILIKE "+like+")")
+		// Совпадение по подстроке в названии без морфологии всё равно поднимаем выше описаний.
+		rank = "ts_rank(p.search_vector, " + tq + ") + CASE WHEN p.name ILIKE " + like + " THEN 0.1 ELSE 0 END"
 	}
 	if v := httpx.QueryInt(r, "category_id", 0); v > 0 {
 		add("(p.category_id = ? OR p.category_id IN (SELECT id FROM categories WHERE parent_id = ?))", int64(v))
@@ -583,11 +591,16 @@ func (h *Handler) PublicList(w http.ResponseWriter, r *http.Request) {
 		add("p.price <= ?", v)
 	}
 	order := "p.id DESC"
+	if rank != "" {
+		order = rank + " DESC, p.id DESC" // при поиске по умолчанию — по релевантности
+	}
 	switch qp.Get("sort") {
 	case "price_asc":
 		order = "p.price ASC, p.id DESC"
 	case "price_desc":
 		order = "p.price DESC, p.id DESC"
+	case "new":
+		order = "p.id DESC"
 	}
 	cond := strings.Join(where, " AND ")
 
