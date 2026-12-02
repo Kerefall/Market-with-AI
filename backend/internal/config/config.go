@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -32,6 +33,10 @@ type Config struct {
 	AppURL string
 	// SMTP для писем. Без SMTP_HOST письма только пишутся в лог.
 	SMTPHost, SMTPPort, SMTPUser, SMTPPassword, SMTPFrom string
+	// Остаток, ниже которого продавцу приходит письмо «товар заканчивается». 0 — не предупреждать.
+	LowStockThreshold int
+	// Сколько хранить отправленные письма и прочие служебные записи перед автоочисткой.
+	RetentionDays int
 }
 
 // OnlinePayments: покупатель платит на сайте (ключи CloudPayments или учебный демо-режим).
@@ -83,6 +88,13 @@ func Load() (*Config, error) {
 		}
 		c.OrderPaymentTimeout = d
 	}
+	var err error
+	if c.LowStockThreshold, err = intEnv("LOW_STOCK_THRESHOLD", 5, 0); err != nil {
+		return nil, err
+	}
+	if c.RetentionDays, err = intEnv("RETENTION_DAYS", 30, 1); err != nil {
+		return nil, err
+	}
 	if c.DatabaseURL == "" {
 		return nil, errors.New("DATABASE_URL is not set")
 	}
@@ -90,6 +102,18 @@ func Load() (*Config, error) {
 		return nil, errors.New("JWT_SECRET must be at least 16 characters")
 	}
 	return c, nil
+}
+
+func intEnv(key string, def, min int) (int, error) {
+	v := os.Getenv(key)
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < min {
+		return 0, fmt.Errorf("%s: нужно целое число не меньше %d", key, min)
+	}
+	return n, nil
 }
 
 func getenv(key, def string) string {

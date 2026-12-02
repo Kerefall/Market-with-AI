@@ -1,0 +1,28 @@
+run:
+  timeout: 5m
+
+linters:
+  # К стандартным (errcheck, gosimple, govet, ineffassign, staticcheck, unused) добавлены проверки,
+  # которые ловят реальные ошибки: незакрытые rows, забытые проверки err, форматирование.
+  enable:
+    - bodyclose
+    - rowserrcheck
+    - sqlclosecheck
+    - errorlint
+    - gofmt
+    - misspell
+
+linters-settings:
+  errcheck:
+    exclude-functions:
+      # defer tx.Rollback(ctx) после Commit всегда возвращает ошибку «tx is closed» — это нормально.
+      - (github.com/jackc/pgx/v5.Tx).Rollback
+      - (*mime/multipart.Form).RemoveAll
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  exclude-rules:
+    # В тестах подготовка и очистка фикстур (DROP SCHEMA, UPDATE) не проверяют каждую ошибку.
+    - path: _test\.go
+      linters: [errcheck]

@@ -39,10 +39,20 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-Market <no-reply@market.local>}
+      LOW_STOCK_THRESHOLD: ${LOW_STOCK_THRESHOLD:-5}
+      RETENTION_DAYS: ${RETENTION_DAYS:-30}
     volumes:
       - uploads:/uploads
     ports:
       - "127.0.0.1:8080:8080"
+    # API при остановке дожидается текущих запросов и отправки писем (до 20 с).
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
     depends_on:
       db:
         condition: service_healthy

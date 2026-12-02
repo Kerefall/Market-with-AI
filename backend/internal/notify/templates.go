@@ -87,6 +87,29 @@ func OrderPaidSeller(number string, total float64) (subject, body string) {
 		fmt.Sprintf("Заказ %s оплачен на сумму %s. Можно собирать.\n\nЗаказы магазина: %s/seller/orders\n", number, money(total), appURL)
 }
 
+type StockLine struct {
+	Name  string
+	Stock int
+}
+
+func LowStockSeller(lines []StockLine) (subject, body string) {
+	var b strings.Builder
+	b.WriteString("После последнего заказа товар заканчивается:\n\n")
+	for _, l := range lines {
+		if l.Stock <= 0 {
+			fmt.Fprintf(&b, "• %s — закончился\n", l.Name)
+		} else {
+			fmt.Fprintf(&b, "• %s — осталось %d шт.\n", l.Name, l.Stock)
+		}
+	}
+	fmt.Fprintf(&b, "\nПополнить остатки: %s/seller/products\n", appURL)
+	subject = "Заканчивается товар: " + lines[0].Name
+	if len(lines) > 1 {
+		subject = fmt.Sprintf("Заканчиваются товары (%d)", len(lines))
+	}
+	return subject, b.String()
+}
+
 func PasswordReset(token string) (subject, body string) {
 	link := appURL + "/reset-password?token=" + url.QueryEscape(token)
 	return "Восстановление пароля",

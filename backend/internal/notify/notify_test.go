@@ -112,9 +112,9 @@ func TestOutbox(t *testing.T) {
 		t.Fatal("отправленное письмо не должно уходить повторно")
 	}
 
-	// После maxAttempts неудач письмо больше не пробуем.
+	// После MaxAttempts неудач письмо больше не пробуем.
 	Enqueue(ctx, pool, "x@example.test", "s", "b")
-	pool.Exec(ctx, "UPDATE email_outbox SET attempts = $1 WHERE sent_at IS NULL", maxAttempts)
+	pool.Exec(ctx, "UPDATE email_outbox SET attempts = $1 WHERE sent_at IS NULL", MaxAttempts)
 	if n, _ := SendPending(ctx, pool, up); n != 0 {
 		t.Fatal("исчерпавшее попытки письмо не отправляется")
 	}

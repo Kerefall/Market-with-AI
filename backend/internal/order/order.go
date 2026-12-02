@@ -22,8 +22,8 @@ import (
 	"shopai/internal/analytics"
 	"shopai/internal/auth"
 	"shopai/internal/catalog"
-	"shopai/internal/notify"
 	"shopai/internal/httpx"
+	"shopai/internal/notify"
 	"shopai/internal/promotion"
 	"shopai/internal/shop"
 )
@@ -378,7 +378,9 @@ func (h *Handler) create(ctx context.Context, in createInput) ([]*Order, error) 
 			}
 		}
 		o.Items = []Item{}
+		sold := map[int64]int{}
 		for _, l := range byShop[sid] {
+			sold[l.productID] += l.qty
 			if _, err := tx.Exec(ctx,
 				`INSERT INTO order_items (order_id, product_id, product_name, quantity, unit_price,variant_id,variant_label)
 				 VALUES ($1, $2, $3, $4, $5,$6,$7)`, o.ID, l.productID, l.name, l.qty, l.price, l.variantID, l.variantLabel); err != nil {
@@ -397,6 +399,9 @@ func (h *Handler) create(ctx context.Context, in createInput) ([]*Order, error) 
 			return nil, err
 		}
 		if err := notifyCreated(ctx, tx, o); err != nil {
+			return nil, err
+		}
+		if err := notifyLowStock(ctx, tx, sid, sold); err != nil {
 			return nil, err
 		}
 		result = append(result, o)

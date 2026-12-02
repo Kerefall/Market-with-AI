@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: ShopAI API
-  version: 0.3.0
+  version: 0.4.0
   description: |
     Backend платформы интернет-магазинов с ИИ-помощником.
     Роли: buyer, seller, admin. Доступны аккаунты покупателей и гостевое оформление.
@@ -59,6 +59,13 @@ components:
               { schema: { $ref: "#/components/schemas/Error" } },
           },
       }
+    TooManyRequests:
+      description: Превышен лимит запросов, повторить через Retry-After секунд
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     Conflict:
       {
         description: Конфликт состояния,
@@ -354,6 +361,12 @@ paths:
   /health:
     get:
       summary: Проверка сервера и БД
+      responses:
+        "200": { description: ok }
+        "503": { description: База данных недоступна }
+  /health/live:
+    get:
+      summary: Процесс жив (без проверки БД)
       responses: { "200": { description: ok } }
   /api/auth/register:
     post:
@@ -431,6 +444,102 @@ paths:
               },
           }
         "401": { $ref: "#/components/responses/Unauthorized" }
+    patch:
+      tags: [Auth]
+      summary: Изменить свой профиль
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                display_name: { type: string, maxLength: 100 }
+                email: { type: string, format: email }
+                phone: { type: string, maxLength: 25 }
+      responses:
+        "200":
+          description: Обновлённый профиль
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { description: Email уже занят }
+  /api/me/password:
+    post:
+      tags: [Auth]
+      summary: Сменить пароль
+      description: |
+        Все ранее выданные токены перестают работать, в ответе — новый токен, его нужно сохранить.
+        Неверный текущий пароль — 400 (а не 401), чтобы клиент не принял это за истёкшую сессию.
+        Лимит: 10 попыток за 15 минут на пользователя. Пользователь получает письмо о смене пароля.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 8 }
+      responses:
+        "200":
+          description: Пароль изменён
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  user: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/auth/password/forgot:
+    post:
+      tags: [Auth]
+      summary: Отправить письмо со ссылкой для сброса пароля
+      description: |
+        Ответ всегда 202, даже если email не зарегистрирован, — чтобы нельзя было проверить, есть ли аккаунт.
+        Ссылка в письме: `APP_URL/reset-password?token=...`, действует 1 час, одноразовая.
+        Лимиты: 10 запросов в час с IP и 3 в час на один email.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        "202": { description: "Если аккаунт есть, письмо отправлено" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/auth/password/reset:
+    post:
+      tags: [Auth]
+      summary: Задать новый пароль по ссылке из письма
+      description: Все ранее выданные токены перестают работать. Лимит — 10 запросов в минуту с IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string, description: Параметр token из ссылки }
+                password: { type: string, minLength: 8 }
+      responses:
+        "200": { description: "Пароль изменён, можно входить" }
+        "400": { description: "Ссылка неверная, просрочена или уже использована; или слишком короткий пароль" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
   /api/shop:
     get:
       tags: [Shop]
@@ -834,7 +943,7 @@ paths:
             name: q,
             in: query,
             schema: { type: string },
-            description: Поиск по названию и описанию,
+            description: "Поиск по названию, описанию и артикулу с учётом русской морфологии. Без sort — по релевантности",
           }
         - {
             name: category_id,
@@ -891,6 +1000,137 @@ paths:
               },
           }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/catalog/products/{id}/reviews:
+    get:
+      tags: [Catalog]
+      summary: Опубликованные отзывы о товаре (до 100, новые первыми)
+      description: С токеном дополнительно возвращает, может ли пользователь оставить отзыв, и его собственный отзыв.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        rating: { type: integer, minimum: 1, maximum: 5 }
+                        body: { type: string }
+                        author: { type: string }
+                        created_at: { type: string, format: date-time }
+                  average: { type: number }
+                  count: { type: integer }
+                  can_review: { type: boolean, description: Есть доставленный заказ с этим товаром }
+                  mine: { type: object, nullable: true, description: "Свой отзыв в любом статусе (pending, published, rejected)" }
+    post:
+      tags: [Catalog]
+      summary: Оставить или изменить свой отзыв
+      description: Нужен доставленный заказ с этим товаром. После изменения отзыв снова уходит на модерацию. Лимит — 10 в минуту с IP.
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rating, body]
+              properties:
+                rating: { type: integer, minimum: 1, maximum: 5 }
+                body: { type: string, minLength: 1, maxLength: 2000 }
+      responses:
+        "200": { description: Отзыв сохранён со статусом pending }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: Нет доставленной покупки этого товара }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/catalog/products/{id}/reviews/summary:
+    get:
+      tags: [Catalog]
+      summary: ИИ-выжимка отзывов о товаре
+      description: |
+        summary = null, если опубликованных отзывов меньше 3 или ИИ недоступен — тогда блок не показывать.
+        При provider = mock (ИИ не подключён) это сводка по оценкам, а не пересказ текста.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  summary: { type: string, nullable: true }
+                  count: { type: integer }
+                  provider: { type: string }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/catalog/events:
+    post:
+      tags: [Catalog]
+      summary: Событие воронки магазина (просмотр, корзина, оформление)
+      description: Одно событие учитывается раз в день на сессию и магазин. Лимит — 120 в минуту с IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [shop_id, session_id, event]
+              properties:
+                shop_id: { type: integer }
+                session_id: { type: string, format: uuid, description: Анонимный id сессии в нижнем регистре }
+                event: { type: string, enum: [view, cart, checkout] }
+      responses:
+        "204": { description: Учтено }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/promotions/quote:
+    post:
+      tags: [Orders (buyer)]
+      summary: Проверить промокод и посчитать скидку для корзины одного магазина
+      description: Лимит — 30 запросов в минуту с IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [shop_id, code, items]
+              properties:
+                shop_id: { type: integer }
+                code: { type: string }
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    type: object
+                    required: [product_id, quantity]
+                    properties:
+                      product_id: { type: integer }
+                      variant_id: { type: string, description: Обязателен для товаров с вариантами }
+                      quantity: { type: integer, minimum: 1, maximum: 1000 }
+      responses:
+        "200":
+          description: Расчёт
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subtotal: { type: number }
+                  discount_amount: { type: number }
+                  total: { type: number }
+                  code: { type: string }
+        "400": { description: "Неверный или неприменимый промокод, недоступный товар" }
+        "409": { description: Недостаточно товара }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
   /api/catalog/categories:
     get:
       tags: [Catalog]

@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
+	"shopai/internal/cleanup"
 	"shopai/internal/config"
 	"shopai/internal/db"
 	"shopai/internal/httpapi"
@@ -46,29 +48,55 @@ func main() {
 	} else {
 		log.Println("notify: SMTP_HOST не задан, письма пишутся в лог")
 	}
-	go notify.Run(ctx, pool, mailer, 5*time.Second)
+	order.SetLowStockThreshold(cfg.LowStockThreshold)
 
+	// Фоновые задачи останавливаются по ctx; перед закрытием пула дожидаемся их завершения.
+	var workers sync.WaitGroup
+	background := func(run func()) {
+		workers.Add(1)
+		go func() { defer workers.Done(); run() }()
+	}
+	background(func() { notify.Run(ctx, pool, mailer, 5*time.Second) })
+	background(func() { cleanup.Loop(ctx, pool, cfg.RetentionDays, 24*time.Hour) })
 	// Без онлайн-оплаты заказы штатно остаются неоплаченными до получения, их не отменяем.
 	if cfg.OnlinePayments() && cfg.OrderPaymentTimeout > 0 {
-		go order.RunExpiry(ctx, pool, cfg.OrderPaymentTimeout, time.Minute)
+		background(func() { order.RunExpiry(ctx, pool, cfg.OrderPaymentTimeout, time.Minute) })
 	}
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           httpapi.NewRouter(pool, cfg),
 		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       2 * time.Minute,
 	}
 
+	serverErr := make(chan error, 1)
 	go func() {
 		log.Printf("listening on :%s", cfg.Port)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("server: %v", err)
+			serverErr <- err
 		}
 	}()
 
-	<-ctx.Done()
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	select {
+	case <-ctx.Done():
+		log.Println("остановка: дожидаемся текущих запросов и фоновых задач")
+	case err := <-serverErr:
+		// Не log.Fatal: иначе отложенные pool.Close и остановка фоновых задач не выполнятся.
+		log.Printf("server: %v", err)
+		stop()
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	_ = srv.Shutdown(shutdownCtx)
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("остановка HTTP: %v", err)
+	}
+	done := make(chan struct{})
+	go func() { workers.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-shutdownCtx.Done():
+		log.Println("остановка: фоновые задачи не успели завершиться")
+	}
 	log.Println("stopped")
 }

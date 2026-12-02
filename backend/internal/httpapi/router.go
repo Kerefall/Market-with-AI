@@ -87,6 +87,10 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 		}
 		httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
+	// Процесс жив, без проверки БД: для перезапуска контейнера при зависании, а не при сбое базы.
+	r.Get("/health/live", func(w http.ResponseWriter, _ *http.Request) {
+		httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
 
 	// Swagger UI и спецификация OpenAPI для фронтендера
 	r.Get("/openapi.yaml", func(w http.ResponseWriter, _ *http.Request) {

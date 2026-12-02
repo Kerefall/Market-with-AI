@@ -106,17 +106,21 @@ func (s SMTPMailer) Send(ctx context.Context, m Message) error {
 
 // SendPending отправляет письма из очереди, по одному в транзакции, пока они есть.
 // FOR UPDATE SKIP LOCKED позволяет запускать обработчик на нескольких экземплярах API.
+// Отмена ctx останавливает обработку между письмами: начатое письмо дописывается и отмечается
+// отправленным, иначе после перезапуска оно ушло бы повторно.
 func SendPending(ctx context.Context, pool *pgxpool.Pool, mailer Mailer) (sent int, err error) {
-	for {
-		ok, err := sendOne(ctx, pool, mailer)
+	for ctx.Err() == nil {
+		ok, err := sendOne(context.WithoutCancel(ctx), pool, mailer)
 		if err != nil || !ok {
 			return sent, err
 		}
 		sent++
 	}
+	return sent, nil
 }
 
-const maxAttempts = 8
+// MaxAttempts — после стольких неудачных попыток письмо больше не отправляется.
+const MaxAttempts = 8
 
 func sendOne(ctx context.Context, pool *pgxpool.Pool, mailer Mailer) (bool, error) {
 	tx, err := pool.Begin(ctx)
@@ -129,7 +133,7 @@ func sendOne(ctx context.Context, pool *pgxpool.Pool, mailer Mailer) (bool, erro
 	var m Message
 	err = tx.QueryRow(ctx, `SELECT id, to_email, subject, body, attempts FROM email_outbox
 		WHERE sent_at IS NULL AND attempts < $1 AND next_attempt_at <= now()
-		ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`, maxAttempts).Scan(&id, &m.To, &m.Subject, &m.Body, &attempts)
+		ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`, MaxAttempts).Scan(&id, &m.To, &m.Subject, &m.Body, &attempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

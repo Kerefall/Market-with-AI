@@ -42,6 +42,11 @@ jobs:
       - name: Отдельная база для теста оплаты
         run: PGPASSWORD=shop psql -h localhost -U shop -d migtest -c 'CREATE DATABASE paytest'
       - run: go vet ./...
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: v1.61.0
+          working-directory: backend
       - run: go test -count=1 ./...
 
   smoke:

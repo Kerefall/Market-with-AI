@@ -36,6 +36,44 @@ func NotifyPaid(ctx context.Context, tx pgx.Tx, orderID int64) error {
 	return notifySeller(ctx, tx, shopID, func() (string, string) { return notify.OrderPaidSeller(number, total) })
 }
 
+// lowStockThreshold — при каком остатке предупреждать продавца (LOW_STOCK_THRESHOLD). 0 — не предупреждать.
+var lowStockThreshold = 5
+
+func SetLowStockThreshold(n int) { lowStockThreshold = n }
+
+// notifyLowStock предупреждает продавца, если заказ опустил остаток товара ниже порога.
+// Письмо уходит только в момент пересечения порога, а не после каждого следующего заказа.
+func notifyLowStock(ctx context.Context, tx pgx.Tx, shopID int64, sold map[int64]int) error {
+	if lowStockThreshold <= 0 || len(sold) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(sold))
+	for id := range sold {
+		ids = append(ids, id)
+	}
+	rows, err := tx.Query(ctx, "SELECT id, name, stock FROM products WHERE id = ANY($1) ORDER BY id", ids)
+	if err != nil {
+		return err
+	}
+	var low []notify.StockLine
+	for rows.Next() {
+		var id int64
+		var l notify.StockLine
+		if err := rows.Scan(&id, &l.Name, &l.Stock); err != nil {
+			rows.Close()
+			return err
+		}
+		if before := l.Stock + sold[id]; before >= lowStockThreshold && l.Stock < lowStockThreshold {
+			low = append(low, l)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(low) == 0 {
+		return err
+	}
+	return notifySeller(ctx, tx, shopID, func() (string, string) { return notify.LowStockSeller(low) })
+}
+
 func notifySeller(ctx context.Context, db notify.DB, shopID int64, msg func() (string, string)) error {
 	to, err := notify.SellerEmail(ctx, db, shopID)
 	if err != nil {
