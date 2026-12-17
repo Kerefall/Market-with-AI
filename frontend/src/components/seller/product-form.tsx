@@ -1,4 +1,5 @@
 "use client";
+import { SelectField } from "@/components/ui/select";
 
 import Image from "next/image";
 import Link from "next/link";
@@ -496,7 +497,7 @@ export function ProductForm({ product }: { product?: Product }) {
                     </label>
                     <label className="seller-field">
                       Категория *
-                      <select
+                      <SelectField
                         className="seller-select"
                         required
                         value={category}
@@ -506,7 +507,7 @@ export function ProductForm({ product }: { product?: Product }) {
                         {categories.map((category) => (
                           <option key={category}>{category}</option>
                         ))}
-                      </select>
+                      </SelectField>
                     </label>
                     <label className="seller-field seller-field-wide">
                       Бренд
@@ -588,7 +589,7 @@ export function ProductForm({ product }: { product?: Product }) {
                       {clothingFields.map((field) => (
                         <label className="seller-field" key={field.name}>
                           {field.name}
-                          <select
+                          <SelectField
                             className="seller-select"
                             value={attributeValue(field.name)}
                             onChange={(event) =>
@@ -606,7 +607,7 @@ export function ProductForm({ product }: { product?: Product }) {
                             ).map((value) => (
                               <option key={value}>{value}</option>
                             ))}
-                          </select>
+                          </SelectField>
                         </label>
                       ))}
                     </div>

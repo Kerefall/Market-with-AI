@@ -1,4 +1,5 @@
 "use client";
+import { orderPaymentLabel, refundDescription } from "@/lib/order-payment";
 
 import Image from "next/image";
 import Link from "next/link";
@@ -7,11 +8,10 @@ import {
   ChevronRight,
   MapPin,
   Package,
-  RefreshCw,
   UserRound,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, ApiError } from "@/lib/api";
@@ -39,6 +39,26 @@ const statusNames: Record<BuyerOrder["status"], string> = {
   delivered: "Получен",
   cancelled: "Отменён",
 };
+function useOrderRefresh(
+  refresh: React.Dispatch<React.SetStateAction<number>>,
+  active: boolean,
+) {
+  useEffect(() => {
+    const update = () => {
+      if (!document.hidden) refresh((value) => value + 1);
+    };
+    window.addEventListener("focus", update);
+    window.addEventListener("online", update);
+    document.addEventListener("visibilitychange", update);
+    const timer = active ? window.setInterval(update, 30000) : undefined;
+    return () => {
+      window.removeEventListener("focus", update);
+      window.removeEventListener("online", update);
+      document.removeEventListener("visibilitychange", update);
+      if (timer !== undefined) window.clearInterval(timer);
+    };
+  }, [refresh, active]);
+}
 function date(value: string, time = false) {
   return new Intl.DateTimeFormat("ru-RU", {
     day: "numeric",
@@ -55,6 +75,7 @@ function OrderLookup({
   number?: string;
   onFound: (order: BuyerOrder) => void;
 }) {
+  const { user } = useMarket();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -70,7 +91,7 @@ function OrderLookup({
             .toUpperCase(),
         String(data.get("email") ?? "").trim(),
       );
-      rememberOrder(order);
+      rememberOrder(order, user?.id);
       onFound(order);
     } catch (error) {
       setError(error instanceof Error ? error.message : "Заказ не найден.");
@@ -118,11 +139,14 @@ export function BuyerOrders() {
   const [error, setError] = useState("");
   const [tab, setTab] = useState("all");
   const [revision, setRevision] = useState(0);
+  const loaded = useRef(false);
+  useOrderRefresh(setRevision, ready);
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
       if (!ready) return;
-      setLoading(true);
+      // Фоновая проверка не скрывает уже загруженный список заказов.
+      if (!loaded.current) setLoading(true);
       setError("");
       try {
         const owned = userId
@@ -166,7 +190,10 @@ export function BuyerOrders() {
               : "Не удалось загрузить заказы.",
           );
       } finally {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!controller.signal.aborted) {
+          loaded.current = true;
+          setLoading(false);
+        }
       }
     }
     void load();
@@ -183,13 +210,6 @@ export function BuyerOrders() {
     <div className="shop-orders-page">
       <div className="shop-section-heading">
         <h1 className="shop-page-title">Заказы</h1>
-        <Button
-          variant="ghost"
-          onClick={() => setRevision((value) => value + 1)}
-          aria-label="Обновить заказы"
-        >
-          <RefreshCw size={15} />
-        </Button>
       </div>
       <p className="shop-muted shop-orders-note sr-only">
         Заказы, оформленные в этом браузере
@@ -331,6 +351,10 @@ export function BuyerOrderDetails({ number }: { number: string }) {
   const [revision, setRevision] = useState(0);
   const [notice, setNotice] = useState("");
   const [repeating, setRepeating] = useState(false);
+  useOrderRefresh(
+    setRevision,
+    Boolean(order && (order.payment_status === "refund_pending" || !["delivered", "cancelled"].includes(order.status))),
+  );
   useEffect(() => {
     if (!referenceEmail) return;
     const email = referenceEmail;
@@ -338,11 +362,7 @@ export function BuyerOrderDetails({ number }: { number: string }) {
     async function load() {
       setError("");
       try {
-        const data = await trackOrder(
-          number,
-          email,
-          controller.signal,
-        );
+        const data = await trackOrder(number, email, controller.signal);
         if (!controller.signal.aborted) setOrder(data);
       } catch (error) {
         if (!controller.signal.aborted)
@@ -441,13 +461,6 @@ export function BuyerOrderDetails({ number }: { number: string }) {
       </Link>
       <div className="shop-section-heading">
         <h1 className="shop-page-title">{statusNames[order.status]}</h1>
-        <Button
-          variant="ghost"
-          onClick={() => setRevision((value) => value + 1)}
-        >
-          <RefreshCw size={14} />
-          Обновить
-        </Button>
       </div>
       <div className="shop-order-detail-layout">
         <div className="shop-order-detail-main">
@@ -542,15 +555,12 @@ export function BuyerOrderDetails({ number }: { number: string }) {
                 order.payment_status === "paid" ? "shop-paid" : "shop-muted"
               }
             >
-              {order.total_amount <= 0
-                ? "Оплата не требуется"
-                : order.payment_status === "paid"
-                  ? "Заказ оплачен"
-                  : order.payment_status === "failed"
-                    ? "Оплата не прошла"
-                    : "Не оплачен"}
+              {orderPaymentLabel(order.payment_status, order.total_amount, order.status)}
             </p>
           </div>
+          {refundDescription(order.payment_status) && (
+            <p className="shop-muted" role="status">{refundDescription(order.payment_status)}</p>
+          )}
           <div className="shop-order-actions">
             <OrderPayment
               key={order.number}
@@ -563,7 +573,7 @@ export function BuyerOrderDetails({ number }: { number: string }) {
             {user &&
               order.buyer_id === user.id &&
               ["new", "assembling"].includes(order.status) &&
-              order.payment_status !== "paid" && (
+              ["unpaid", "failed"].includes(order.payment_status) && (
                 <Button variant="ghost" onClick={cancel} disabled={repeating}>
                   Отменить заказ
                 </Button>

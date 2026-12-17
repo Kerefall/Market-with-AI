@@ -1,4 +1,5 @@
 "use client";
+import { SelectField } from "@/components/ui/select";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -20,6 +21,7 @@ type Data = {
   can_review: boolean;
   mine: Review | null;
 };
+type Summary = { summary: string | null; provider?: string; count: number };
 export function ProductReviews({ id }: { id: string }) {
   const { user } = useMarket();
   const userId = user?.id;
@@ -28,6 +30,27 @@ export function ProductReviews({ id }: { id: string }) {
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [summaryResult, setSummary] = useState<{
+    id: string;
+    revision: number;
+    data: Summary;
+  } | null>(null);
+  const summary =
+    summaryResult?.id === id && summaryResult.revision === revision
+      ? summaryResult.data
+      : null;
+  useEffect(() => {
+    const controller = new AbortController();
+    api<Summary>("/catalog/products/" + id + "/reviews/summary", {
+      signal: controller.signal,
+    })
+      .then((result) => {
+        if (!controller.signal.aborted)
+          setSummary({ id, revision, data: result });
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [id, revision]);
   useEffect(() => {
     const controller = new AbortController();
     api<Data>("/catalog/products/" + id + "/reviews", {
@@ -65,6 +88,16 @@ export function ProductReviews({ id }: { id: string }) {
       <h2 className="shop-section-title">
         Отзывы {data?.count ? `· ${data.average.toFixed(1)} / 5` : ""}
       </h2>
+      {summary?.summary && (
+        <article className="shop-review-summary">
+          <strong>
+            {summary.provider === "mock"
+              ? "Сводка оценок"
+              : "Кратко об отзывах"}
+          </strong>
+          <p>{summary.summary}</p>
+        </article>
+      )}
       {error && (
         <p role="alert" className="shop-field-error">
           {error}
@@ -97,7 +130,7 @@ export function ProductReviews({ id }: { id: string }) {
           )}
           <label className="shop-form-field">
             Оценка
-            <select
+            <SelectField
               name="rating"
               required
               className="shop-select"
@@ -108,7 +141,7 @@ export function ProductReviews({ id }: { id: string }) {
                   {value} / 5
                 </option>
               ))}
-            </select>
+            </SelectField>
           </label>
           <label className="shop-form-field">
             Отзыв

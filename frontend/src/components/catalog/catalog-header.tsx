@@ -18,21 +18,23 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useFavorites } from "@/lib/favorites";
-import { useMarket } from "@/lib/market-store";
+import { selectShop, useMarket } from "@/lib/market-store";
 import { storeLink, useShopping } from "@/lib/shopping";
 import { Wordmark } from "./storefront-ui";
+import { BuyerAssistant } from "./buyer-assistant";
 
 export function CatalogHeader() {
-  const { profile, user } = useMarket();
+  const { profile, user, isOwnShop, products, ready } = useMarket();
   const { error: favoriteError } = useFavorites();
   const { count, notice } = useShopping();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   useEffect(() => {
-    if (profile.id && /^\/catalog(?:\/home|\/\d+)?$/.test(pathname))
+    const productId = pathname.match(/^\/catalog\/(\d+)$/)?.[1];
+    if (ready && profile.id && productId && products.some((product) => product.id === productId))
       recordShopEvent(profile.id, "view");
-  }, [profile.id, pathname]);
+  }, [profile.id, pathname, products, ready]);
   return (
     <>
       <header className="shop-header">
@@ -42,8 +44,10 @@ export function CatalogHeader() {
             aria-label="Главная магазина"
             className="shop-brand"
           >
-            <Wordmark priority />
-            <span className="shop-header-name">{profile.name}</span>
+            <Wordmark logo={profile.logo} priority />
+            <span className="shop-header-name">
+              <span>{profile.name}</span>
+            </span>
           </Link>
           <div className="shop-header-center">
             <Button asChild className="shop-catalog-link">
@@ -83,6 +87,7 @@ export function CatalogHeader() {
             </form>
           </div>
           <div className="shop-header-actions">
+            <BuyerAssistant key={profile.id ?? "store"} />
             {user ? (
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild>
@@ -104,9 +109,12 @@ export function CatalogHeader() {
                         Мой профиль
                       </Link>
                     </DropdownMenu.Item>
-                    {user.role !== "buyer" && (
+                    {(user.role === "admin" || isOwnShop) && (
                       <DropdownMenu.Item asChild className="shop-menu-item">
                         <Link
+                          onClick={() => {
+                            if (isOwnShop && profile.id) selectShop(profile.id);
+                          }}
                           href={
                             user.role === "admin"
                               ? "/admin/moderation"
@@ -183,7 +191,7 @@ export function CatalogFooter() {
         href={storeLink("/catalog/home", profile.id)}
         aria-label="Главная магазина"
       >
-        <Wordmark />
+        <Wordmark logo={profile.logo} />
       </Link>
       <div>
         <Link href={storeLink("/catalog", profile.id)}>Каталог</Link>

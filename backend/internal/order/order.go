@@ -24,6 +24,7 @@ import (
 	"shopai/internal/catalog"
 	"shopai/internal/httpx"
 	"shopai/internal/notify"
+	"shopai/internal/payment"
 	"shopai/internal/promotion"
 	"shopai/internal/shop"
 )
@@ -269,7 +270,7 @@ func (h *Handler) create(ctx context.Context, in createInput) ([]*Order, error) 
 	}
 
 	rows, err := tx.Query(ctx,
-		`SELECT p.id, p.shop_id, p.name, p.price::float8, p.stock,p.variant_rows
+		`SELECT p.id, p.shop_id, p.name, effective_product_price(p.id,p.price,now())::float8, p.stock,effective_product_variants(p.id,p.variant_rows,now())
 		 FROM products p JOIN shops s ON s.id = p.shop_id
 		 WHERE p.id = ANY($1) AND p.deleted_at IS NULL AND p.status = 'published'
 		   AND NOT p.is_hidden AND s.status = 'approved'
@@ -573,14 +574,37 @@ func (h *Handler) ChangeStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 
-	var cur string
-	err = tx.QueryRow(ctx, "SELECT status FROM orders WHERE id = $1 AND shop_id = $2 FOR UPDATE", id, shopID).Scan(&cur)
+	var cur, payStatus string
+	var total float64
+	err = tx.QueryRow(ctx, "SELECT status,payment_status,total_amount::float8 FROM orders WHERE id = $1 AND shop_id = $2 FOR UPDATE", id, shopID).Scan(&cur, &payStatus, &total)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, http.StatusNotFound, "order not found")
 		return
 	}
 	if err != nil {
 		httpx.Internal(w, err)
+		return
+	}
+	// Повторная отмена не создаёт второй возврат и не возвращает остатки ещё раз.
+	if cur == "cancelled" && in.Status == "cancelled" {
+		// Для старого отменённого заказа оформляем только возврат оплаты, не меняя склад и историю.
+		if total > 0 && payStatus == "paid" {
+			if err = payment.QueueRefund(ctx, tx, id); err != nil {
+				httpx.Internal(w, err)
+				return
+			}
+			if err = tx.Commit(ctx); err != nil {
+				httpx.Internal(w, err)
+				return
+			}
+		} else {
+			tx.Rollback(ctx)
+		}
+		h.SellerGet(w, r)
+		return
+	}
+	if in.Status != "cancelled" && total > 0 && payStatus != "paid" {
+		httpx.Error(w, http.StatusConflict, "order must be paid before fulfillment")
 		return
 	}
 	if !allowed(cur, in.Status) {
@@ -606,6 +630,12 @@ func (h *Handler) ChangeStatus(w http.ResponseWriter, r *http.Request) {
 	if err := notify.Enqueue(ctx, tx, buyerEmail, subject, body); err != nil {
 		httpx.Internal(w, err)
 		return
+	}
+	if in.Status == "cancelled" && total > 0 && payStatus == "paid" {
+		if err := payment.QueueRefund(ctx, tx, id); err != nil {
+			httpx.Internal(w, err)
+			return
+		}
 	}
 	if in.Status == "cancelled" {
 		if err := catalog.RestoreOrderStock(ctx, tx, id); err != nil {

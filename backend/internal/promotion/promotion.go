@@ -186,7 +186,7 @@ func (h *Handler) Quote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	rows, err := tx.Query(r.Context(), "SELECT p.id,p.price::float8,p.stock,p.variant_rows FROM products p JOIN shops s ON s.id=p.shop_id WHERE p.id=ANY($1) AND p.shop_id=$2 AND p.status='published' AND NOT p.is_hidden AND p.deleted_at IS NULL AND s.status='approved'", ids, in.ShopID)
+	rows, err := tx.Query(r.Context(), "SELECT p.id,effective_product_price(p.id,p.price,now())::float8,p.stock,effective_product_variants(p.id,p.variant_rows,now()) FROM products p JOIN shops s ON s.id=p.shop_id WHERE p.id=ANY($1) AND p.shop_id=$2 AND p.status='published' AND NOT p.is_hidden AND p.deleted_at IS NULL AND s.status='approved'", ids, in.ShopID)
 	if err != nil {
 		httpx.Internal(w, err)
 		return

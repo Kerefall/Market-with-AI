@@ -306,7 +306,7 @@ func (h *Handler) Pay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if o.status == "cancelled" {
-		log.Printf("cloudpayments: paid cancelled order %s requires refund", number)
+		log.Printf("cloudpayments: возврат поздней оплаты заказа %s поставлен в очередь", number)
 	}
 
 	reply(w, codeOK)
@@ -324,7 +324,7 @@ func (h *Handler) Fail(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	if o == nil || o.payStatus == "paid" {
+	if o == nil || o.payStatus == "paid" || o.payStatus == "refund_pending" || o.payStatus == "refunded" || o.payStatus == "refund_failed" {
 		reply(w, codeOK)
 		return
 	}

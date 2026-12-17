@@ -121,6 +121,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 		r.Get("/catalog/categories", catalogH.Categories)
 		r.With(eventsByIP).Post("/catalog/events", analyticsH.Event)
 		r.Get("/catalog/shops/{id}", shopH.Public)
+		r.Get("/catalog/shops/{id}/collections", promotionH.PublicCollections)
 
 		r.Get("/payments/config", payH.Config)
 		r.With(ordersByIP, auth.Optional(cfg.JWTSecret), auth.ValidateUser(pool)).Post("/orders", orderH.Create)
@@ -138,6 +139,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 		r.Post("/payments/cloudpayments/check", payH.Check)
 		r.Post("/payments/cloudpayments/pay", payH.Pay)
 		r.Post("/payments/cloudpayments/fail", payH.Fail)
+		r.Post("/payments/cloudpayments/refund", payH.Refund)
 
 		// --- Авторизованные ---
 		r.Group(func(r chi.Router) {
@@ -189,6 +191,14 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 				r.Delete("/ai/conversations/{id}", aiH.Conversations)
 				r.Get("/ai/conversations/{id}/messages", aiH.Messages)
 				r.Post("/ai/chat", aiH.Chat)
+				r.Get("/seller/collections", promotionH.Collections)
+				r.Post("/seller/collections", promotionH.SaveCollection)
+				r.Patch("/seller/collections/{id}", promotionH.SaveCollection)
+				r.Delete("/seller/collections/{id}", promotionH.DeleteCollection)
+				r.Get("/seller/discounts", promotionH.Discounts)
+				r.Post("/seller/discounts", promotionH.SaveDiscount)
+				r.Patch("/seller/discounts/{id}", promotionH.SaveDiscount)
+				r.Delete("/seller/discounts/{id}", promotionH.DeleteDiscount)
 				r.Get("/seller/promotions", promotionH.List)
 				r.Post("/seller/promotions", promotionH.Save)
 				r.Patch("/seller/promotions/{id}", promotionH.Save)

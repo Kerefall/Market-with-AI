@@ -33,8 +33,13 @@ func scan(s scanner) (*User, error) {
 }
 
 func (r *Repository) Create(ctx context.Context, email, hash, role string) (*User, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
 	u := &User{Email: email, Role: role}
-	err := r.pool.QueryRow(ctx,
+	err = tx.QueryRow(ctx,
 		`INSERT INTO users (email, password_hash, role_id)
 		 VALUES ($1, $2, (SELECT id FROM roles WHERE name = $3))
 		 RETURNING id, created_at`, email, hash, role,
@@ -43,6 +48,14 @@ func (r *Repository) Create(ctx context.Context, email, hash, role string) (*Use
 		return nil, ErrEmailTaken
 	}
 	if err != nil {
+		return nil, err
+	}
+	if role == "seller" {
+		if _, err = tx.Exec(ctx, `INSERT INTO shops (owner_id, name) VALUES ($1, 'Мой магазин')`, u.ID); err != nil {
+			return nil, err
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 	return u, nil

@@ -17,6 +17,7 @@ import (
 	"shopai/internal/httpapi"
 	"shopai/internal/notify"
 	"shopai/internal/order"
+	"shopai/internal/payment"
 	"shopai/migrations"
 )
 
@@ -60,8 +61,11 @@ func main() {
 		go func() { defer workers.Done(); run() }()
 	}
 	background(func() { notify.Run(ctx, pool, mailer, 5*time.Second) })
+	refunds := payment.NewHandler(pool, cfg.CPPublicID, cfg.CPAPISecret)
+	refunds.EnablePublicDemo(cfg.CPPublicDemo)
+	background(func() { refunds.RunRefunds(ctx) })
 	background(func() { cleanup.Loop(ctx, pool, cfg.RetentionDays, 24*time.Hour) })
-	// Без онлайн-оплаты заказы штатно остаются неоплаченными до получения, их не отменяем.
+	// Автоотмена резервов включается только при настроенной онлайн-оплате.
 	if cfg.OnlinePayments() && cfg.OrderPaymentTimeout > 0 {
 		background(func() { order.RunExpiry(ctx, pool, cfg.OrderPaymentTimeout, time.Minute) })
 	}

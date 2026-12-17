@@ -5,6 +5,7 @@ import { MarketProvider } from "@/lib/market-store";
 import "./seller.css";
 
 export const metadata: Metadata = {
+  icons: { icon: "/images/brand/market-icon-green.svg" },
   title: {
     default: "Кабинет продавца · Маркетплейс",
     template: "%s · Кабинет продавца",

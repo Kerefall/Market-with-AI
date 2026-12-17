@@ -12,22 +12,39 @@ import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { useMarket } from "@/lib/market-store";
 import { storeLink } from "@/lib/shopping";
-import { ImagePlaceholder, ProductCard } from "./storefront-ui";
+import { EmptyState, ImagePlaceholder, ProductCard } from "./storefront-ui";
 
 export function StoreHome() {
-  const { profile, products, categoryOptions, ready } = useMarket();
+  const { profile, products, categoryOptions, ready, hasShop } = useMarket();
   const rail = useRef<HTMLDivElement>(null);
+  const description = profile.description.trim();
   if (!ready) return null;
+  if (!hasShop) return <EmptyState title="Магазин не найден" />;
+  function categoryPhoto(id: number) {
+    return products.find((product) => {
+      if (!product.photo) return false;
+      let category = categoryOptions.find(
+        (item) => item.name === product.category,
+      );
+      const visited = new Set<number>();
+      while (category && !visited.has(category.id)) {
+        if (category.id === id) return true;
+        visited.add(category.id);
+        category = categoryOptions.find(
+          (item) => item.id === category?.parent_id,
+        );
+      }
+      return false;
+    })?.photo;
+  }
   return (
     <div className="shop-home">
       <section className="shop-hero">
         <div className="shop-hero-copy">
-          <h1>
-            Дома
-            <br />
-            по-своему
-          </h1>
-          <p>Керамика, текстиль и подарки от небольших магазинов</p>
+          <h1>{profile.name || "Мой магазин"}</h1>
+          <p className={description ? undefined : "is-placeholder"}>
+            {description || "Описание магазина"}
+          </p>
           <Button asChild>
             <Link href={storeLink("/catalog", profile.id)}>
               Перейти в каталог
@@ -36,14 +53,19 @@ export function StoreHome() {
           </Button>
         </div>
         <div className="shop-hero-image">
-          <Image
-            src="/images/storefront/home-editorial.webp"
-            alt="Керамика и текстиль в тёплом домашнем интерьере"
-            fill
-            sizes="(max-width: 700px) 100vw, 60vw"
-            loading="eager"
-            className="object-cover"
-          />
+          {profile.heroImage ? (
+            <Image
+              src={profile.heroImage}
+              unoptimized
+              alt={"Главное изображение магазина «" + profile.name + "»"}
+              fill
+              sizes="(max-width: 700px) 100vw, 60vw"
+              loading="eager"
+              className="object-cover"
+            />
+          ) : (
+            <div className="shop-home-media-placeholder">Картинка на главной</div>
+          )}
           <Button asChild variant="outline">
             <Link href={storeLink("/catalog", profile.id)}>
               Смотреть магазин
@@ -55,7 +77,7 @@ export function StoreHome() {
       <section>
         <div className="shop-section-heading">
           <h2>Выбрали для вас</h2>
-          <div className="shop-rail-controls">
+          {products.length > 0 && <div className="shop-rail-controls">
             <Button
               variant="outline"
               size="icon-sm"
@@ -76,56 +98,80 @@ export function StoreHome() {
             >
               <ChevronRight size={15} />
             </Button>
-          </div>
+          </div>}
         </div>
-        <div ref={rail} className="shop-product-rail">
+        {products.length > 0 ? <div ref={rail} className="shop-product-rail">
           {products.slice(0, 12).map((product) => (
             <ProductCard key={product.id} product={product} />
           ))}
-          {!products.length && (
-            <p className="shop-muted">
-              В магазине ещё нет опубликованных товаров.
-            </p>
-          )}
-        </div>
+        </div> : (
+          <div className="shop-home-empty-products">
+            <EmptyState title="В каталоге пока пусто">
+              <p className="shop-muted">Здесь появятся товары магазина.</p>
+            </EmptyState>
+          </div>
+        )}
       </section>
-      <section>
-        <h2 className="shop-section-title">По категориям</h2>
-        <div className="shop-category-rail">
-          {categoryOptions
-            .filter((category) => !category.parent_id)
-            .map((category) => (
-              <Link
-                key={category.id}
-                href={
-                  storeLink("/catalog", profile.id) +
-                  (profile.id ? "&" : "?") +
-                  "category=" +
-                  category.id
-                }
-              >
-                <span className="shop-category-image">
-                  <ImagePlaceholder />
-                </span>
-                {category.name}
-              </Link>
-            ))}
-        </div>
-      </section>
+      {categoryOptions.some((category) => !category.parent_id) && (
+        <section>
+          <h2 className="shop-section-title">По категориям</h2>
+          <div className="shop-category-rail">
+            {categoryOptions
+              .filter((category) => !category.parent_id)
+              .map((category) => {
+                const photo = categoryPhoto(category.id);
+                return (
+                  <Link
+                    key={category.id}
+                    href={
+                      storeLink("/catalog", profile.id) +
+                      (profile.id ? "&" : "?") +
+                      "category=" +
+                      category.id
+                    }
+                  >
+                    <span className="shop-category-image">
+                      {photo ? (
+                        <Image
+                          src={photo}
+                          alt=""
+                          fill
+                          unoptimized
+                          sizes="45px"
+                          className="object-cover"
+                        />
+                      ) : (
+                        <ImagePlaceholder />
+                      )}
+                    </span>
+                    {category.name}
+                  </Link>
+                );
+              })}
+          </div>
+        </section>
+      )}
       <section className="shop-store-banner">
         <div>
-          <Image
-            src="/images/storefront/studio.webp"
-            alt="Коллекция керамической посуды"
-            fill
-            sizes="(max-width: 700px) 100vw, 35vw"
-            className="object-cover"
-          />
+          {profile.footerImage ? (
+            <Image
+              src={profile.footerImage}
+              unoptimized
+              alt={"О магазине «" + profile.name + "»"}
+              fill
+              sizes="(max-width: 700px) 100vw, 35vw"
+              className="object-cover"
+            />
+          ) : (
+            <div className="shop-home-media-placeholder">Картинка в нижнем блоке</div>
+          )}
         </div>
         <div>
           <span className="shop-muted">Магазин на market</span>
           <h2>{profile.name || "Магазин"}</h2>
-          {profile.description && <p>{profile.description}</p>}
+          <p className={description ? undefined : "is-placeholder"}>
+            {description || "Описание магазина"}
+          </p>
           <Button asChild>
             <Link href={storeLink("/catalog", profile.id)}>
               Открыть магазин

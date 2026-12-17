@@ -1,28 +1,35 @@
 "use client";
 
-import Image from "next/image";
+import { useState } from "react";
 import { formatPrice, useMarket } from "@/lib/market-store";
+import { useSalesAnalytics } from "@/lib/use-sales-analytics";
+import type { SalesMetric } from "@/lib/sales-series";
+import { SelectField } from "@/components/ui/select";
+import { Button } from "@/components/ui/button";
 import { SalesChart } from "./analytics";
+import { MetricSparkline } from "./metric-sparkline";
 import { AssistantChat } from "./assistant-chat";
 import { Panel } from "./seller-ui";
 
 export function Overview() {
-  const { ready, analytics, user } = useMarket();
+  const { ready, user } = useMarket();
+  const [days, setDays] = useState(7);
+  const { data: analytics, error, loading, refresh } = useSalesAnalytics(days);
   const stats = [
     {
       title: "Выручка",
-      value: formatPrice(analytics?.revenue ?? 0),
-      image: "/images/overview/revenue.png",
+      value: analytics ? formatPrice(analytics.revenue) : "—",
+      metric: "revenue" as SalesMetric,
     },
     {
-      title: "Заказы",
-      value: String(analytics?.orders_count ?? 0),
-      image: "/images/overview/orders.png",
+      title: "Оплаченные заказы",
+      value: analytics ? String(analytics.orders_count) : "—",
+      metric: "orders" as SalesMetric,
     },
     {
       title: "Средний чек",
-      value: formatPrice(analytics?.avg_check ?? 0),
-      image: "/images/overview/average-order.png",
+      value: analytics ? formatPrice(analytics.avg_check) : "—",
+      metric: "average" as SalesMetric,
     },
   ];
   const date = ready
@@ -45,7 +52,7 @@ export function Overview() {
           Добрый день{user ? ", " + user.email.split("@")[0] : ""}
         </h1>
         <p className="seller-description">
-          Краткая сводка по вашему магазину за последние 7 дней
+          Краткая сводка по вашему магазину за последние {days} дней
         </p>
       </header>
       <div className="seller-stat-grid">
@@ -55,32 +62,39 @@ export function Overview() {
               <h2 className="text-xs">{stat.title}</h2>
               <strong>{stat.value}</strong>
             </div>
-            <Image
-              src={stat.image}
-              alt=""
-              width={192}
-              height={192}
-              className="size-16 shrink-0"
-              unoptimized
-            />
+            <MetricSparkline data={analytics} metric={stat.metric} label={stat.title} />
           </section>
         ))}
       </div>
       <div className="seller-overview-grid">
         <Panel
           tools={
-            <div className="flex w-full items-start justify-between gap-4">
-              <div>
+            <div className="seller-sales-heading">
+              <div className="seller-sales-title">
                 <h2 className="seller-panel-title">Динамика продаж</h2>
-                <p className="seller-muted mt-1">Выручка за последние 7 дней</p>
+                <SelectField
+                  className="seller-select seller-sales-period"
+                  aria-label="Период динамики продаж"
+                  value={String(days)}
+                  onChange={(event) => setDays(Number(event.target.value))}
+                >
+                  <option value="7">7 дней</option>
+                  <option value="30">Месяц</option>
+                  <option value="90">3 месяца</option>
+                  <option value="180">Полгода</option>
+                </SelectField>
               </div>
               <strong className="whitespace-nowrap text-sm">
-                {formatPrice(analytics?.revenue ?? 0)}
+                {analytics ? formatPrice(analytics.revenue) : "—"}
               </strong>
             </div>
           }
         >
-          <SalesChart data={analytics?.by_day ?? []} days={7} />
+          {error ? (
+            <p role="alert" className="text-destructive">{error} <Button variant="ghost" onClick={refresh}>Повторить</Button></p>
+          ) : loading ? (
+            <p className="seller-muted" role="status">Загрузка статистики...</p>
+          ) : <SalesChart data={analytics?.by_day ?? []} days={days} from={analytics?.from} to={analytics?.to} />}
         </Panel>
         <AssistantChat compact />
       </div>

@@ -11,6 +11,8 @@ import {
 } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { api, ApiError, uploadImage } from "./api";
+import { StoreFavicon } from "@/components/store-favicon";
+import type { PaymentStatus } from "./order-payment";
 import type { SellerOrder, StockMovement } from "./seller-types";
 
 export type Product = {
@@ -23,6 +25,7 @@ export type Product = {
   variants: string;
   tags: string;
   price: number;
+  originalPrice?: number;
   stock: number;
   photo: string;
   status: "draft" | "pending" | "published" | "rejected";
@@ -54,6 +57,8 @@ export type StoreProfile = {
   address?: string;
   bankAccount?: string;
   logo?: string;
+  heroImage?: string;
+  footerImage?: string;
 };
 
 export type User = {
@@ -71,6 +76,7 @@ export type ApiProduct = {
   name: string;
   description: string;
   price: number;
+  original_price?: number;
   stock: number;
   status: Product["status"];
   is_hidden: boolean;
@@ -89,6 +95,8 @@ type ApiShop = {
   name: string;
   description: string;
   logo_url: string;
+  hero_image_url?: string;
+  footer_image_url?: string;
   status: StoreProfile["status"];
   phone?: string;
   email?: string;
@@ -104,11 +112,12 @@ type ApiOrder = {
   customer_name: string;
   created_at: string;
   total_amount: number;
-  payment_status: string;
+  payment_status: PaymentStatus;
   delivery_method?: "courier" | "pickup" | "collection";
   status: SellerOrder["status"];
 };
 export type Analytics = {
+  days?: number;
   funnel?: Record<string, number>;
   from?: string;
   to?: string;
@@ -156,8 +165,9 @@ const empty: MarketState = {
   ready: false,
   error: "",
 };
-const MarketContext = createContext<MarketState & { refresh: () => void }>({
+const MarketContext = createContext<MarketState & { refresh: () => void; isOwnShop: boolean }>({
   ...empty,
+  isOwnShop: false,
   refresh: () => {},
 });
 const changeEvent = "market-data-change";
@@ -189,6 +199,8 @@ function profileFromApi(shop: ApiShop): StoreProfile {
     name: shop.name,
     description: shop.description,
     logo: shop.logo_url,
+    heroImage: shop.hero_image_url ?? "",
+    footerImage: shop.footer_image_url ?? "",
     status: shop.status,
     phone: shop.phone ?? "",
     email: shop.email ?? "",
@@ -213,6 +225,7 @@ export function productFromApi(
         ?.name ?? "",
     description: product.description,
     price: product.price,
+    originalPrice: product.original_price,
     stock: product.stock,
     status: product.status,
     isHidden: product.is_hidden,
@@ -247,27 +260,21 @@ export function MarketProvider({
     const controller = new AbortController();
     request.current = controller;
     const signal = controller.signal;
+    const next: MarketState = { ...empty };
     try {
-      const categories = await api<Category[]>("/catalog/categories", {
-        signal,
+      const user = await api<User>("/me", { signal }).catch((error: unknown) => {
+        if (error instanceof ApiError && error.status === 401) return null;
+        throw error;
       });
-      let user: User | null = null;
-      try {
-        user = await api<User>("/me", { signal });
-      } catch (error) {
-        if (!(error instanceof ApiError && error.status === 401)) throw error;
-      }
-      const next: MarketState = {
-        ...empty,
-        ready: true,
-        user,
-        categories: categories.map((category) => category.name),
-        categoryOptions: categories,
-      };
+      next.user = user;
+      if (signal.aborted) return null;
+      const categories = await api<Category[]>("/catalog/categories", { signal });
+      next.categories = categories.map((category) => category.name);
+      next.categoryOptions = categories;
+      next.ready = true;
       if (scope === "seller") {
         if (!user || user.role !== "seller") {
-          setState(next);
-          return;
+          return { state: next, controller };
         }
         const shops = await api<ApiShop[]>("/shops", { signal });
         next.shops = shops.map(profileFromApi);
@@ -287,8 +294,7 @@ export function MarketProvider({
           shop = await api<ApiShop>("/shop", { signal });
         } catch (error) {
           if (error instanceof ApiError && error.status === 404) {
-            setState(next);
-            return;
+            return { state: next, controller };
           }
           throw error;
         }
@@ -310,6 +316,7 @@ export function MarketProvider({
           date: order.created_at.slice(0, 10),
           amount: order.total_amount,
           paid: order.payment_status === "paid",
+          paymentStatus: order.payment_status,
           deliveryMethod: order.delivery_method,
           shipBy: "",
           delivery: "",
@@ -330,13 +337,14 @@ export function MarketProvider({
           );
           shopId = String(product.shop_id);
         }
-        if (!shopId && user?.role === "seller") {
-          try {
-            const shop = await api<ApiShop>("/shop", { signal });
-            shopId = String(shop.id);
-          } catch (error) {
-            if (!(error instanceof ApiError && error.status === 404))
-              throw error;
+        let ownedShops: ApiShop[] = [];
+        if (user?.role === "seller") {
+          ownedShops = await api<ApiShop[]>("/shops", { signal });
+          next.shops = ownedShops.map(profileFromApi);
+          if (!shopId) {
+            let selected: string | null = null;
+            try { selected = localStorage.getItem("market-shop-id"); } catch {}
+            shopId = String(ownedShops.find((shop) => String(shop.id) === selected)?.id ?? ownedShops[0]?.id ?? "") || null;
           }
         }
         if (!shopId) {
@@ -347,18 +355,17 @@ export function MarketProvider({
           shopId = first.items[0] ? String(first.items[0].shop_id) : null;
         }
         if (shopId) {
-          const [shop, products] = await Promise.all([
-            api<ApiShop>("/catalog/shops/" + encodeURIComponent(shopId), {
-              signal,
-            }),
-            api<{ items: ApiProduct[] }>(
-              "/catalog/products?limit=20&in_stock=all&shop_id=" +
-                encodeURIComponent(shopId),
-              { signal },
-            ),
-          ]);
+          // Владелец получает карточку своего магазина из авторизованного API, включая ожидание модерации.
+          const owned = ownedShops.find((shop) => String(shop.id) === shopId);
+          const shop = owned ?? await api<ApiShop>("/catalog/shops/" + encodeURIComponent(shopId), { signal });
           next.profile = profileFromApi(shop);
           next.hasShop = true;
+          const [products, visibleCategories] = await Promise.all([
+            api<{ items: ApiProduct[] }>("/catalog/products?limit=20&in_stock=all&shop_id=" + encodeURIComponent(shopId), { signal }),
+            api<Category[]>("/catalog/categories?shop_id=" + encodeURIComponent(shopId), { signal }),
+          ]);
+          next.categoryOptions = visibleCategories;
+          next.categories = visibleCategories.map((item) => item.name);
           next.products = products.items.map((product) =>
             productFromApi(product, categories),
           );
@@ -374,39 +381,54 @@ export function MarketProvider({
           }
         }
       }
-      if (!signal.aborted) setState(next);
+      return signal.aborted ? null : { state: next, controller };
     } catch (error) {
-      if (!signal.aborted)
-        setState((current) => ({
-          ...(scope === "catalog" ? empty : current),
-          ready: true,
-          error:
-            error instanceof Error
-              ? error.message
-              : "Не удалось загрузить данные.",
-        }));
+      if (signal.aborted) return null;
+      return { controller, state: {
+        ...next,
+        ready: true,
+        error: scope === "catalog" && !next.hasShop && error instanceof ApiError && error.status === 404
+          ? "" : error instanceof Error ? error.message : "Не удалось загрузить данные.",
+      } };
     }
   }, [scope, pathname, requestedShop]);
+  const refresh = useCallback(() => {
+    void load().then((result) => {
+      if (result && result.controller === request.current && !result.controller.signal.aborted)
+        setState(result.state);
+    });
+  }, [load]);
   useEffect(() => {
-    void load();
-    const refresh = () => {
-      void load();
-    };
+    refresh();
     window.addEventListener(changeEvent, refresh);
+    const visibleRefresh = () => {
+      if (!document.hidden) refresh();
+    };
+    window.addEventListener("focus", visibleRefresh);
+    document.addEventListener("visibilitychange", visibleRefresh);
+    const timer =
+      scope === "seller"
+        ? window.setInterval(visibleRefresh, 30000)
+        : undefined;
     return () => {
       request.current?.abort();
       window.removeEventListener(changeEvent, refresh);
+      window.removeEventListener("focus", visibleRefresh);
+      document.removeEventListener("visibilitychange", visibleRefresh);
+      if (timer !== undefined) window.clearInterval(timer);
     };
-  }, [load]);
+  }, [refresh, scope]);
   return (
     <MarketContext.Provider
       value={{
         ...state,
-        refresh: () => {
-          void load();
-        },
+        isOwnShop: state.user?.role === "seller"
+          && (!requestedShop || requestedShop === state.profile.id)
+          && state.shops.some((shop) => shop.id === state.profile.id),
+        refresh,
       }}
     >
+      <StoreFavicon logo={state.profile.logo} scope={scope} />
       {children}
     </MarketContext.Provider>
   );
@@ -453,11 +475,17 @@ export async function saveProduct(product: Product) {
   changed();
 }
 export async function saveStoreProfile(profile: StoreProfile) {
-  const logo = await uploadImage(profile.logo ?? "");
+  const [logo, heroImage, footerImage] = await Promise.all([
+    uploadImage(profile.logo ?? ""),
+    uploadImage(profile.heroImage ?? ""),
+    uploadImage(profile.footerImage ?? ""),
+  ]);
   const data = {
     name: profile.name,
     description: profile.description,
     logo_url: logo,
+    hero_image_url: heroImage,
+    footer_image_url: footerImage,
     phone: profile.phone,
     email: profile.email,
     legal_form: profile.legalForm,
@@ -466,11 +494,12 @@ export async function saveStoreProfile(profile: StoreProfile) {
     address: profile.address,
     bank_account: profile.bankAccount,
   };
-  await api("/shop", {
+  const saved = await api<ApiShop>("/shop", {
     method: profile.id ? "PATCH" : "POST",
     body: JSON.stringify(data),
   });
   changed();
+  return profileFromApi(saved);
 }
 export async function deleteProduct(id: string) {
   await api("/seller/products/" + id, { method: "DELETE" });

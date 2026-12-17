@@ -1,35 +1,65 @@
 "use client";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { DropdownMenu } from "radix-ui";
-import { Plus } from "lucide-react";
+import { CalendarDays, Plus, TicketPercent } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { formatPrice, useMarket } from "@/lib/market-store";
 import { Badge, FormDialog, PageHeader, Panel, RowMenu } from "./seller-ui";
-type Promo = {
-  id: number;
-  name: string;
-  code: string;
-  discount_percent: number;
-  min_amount: number;
-  starts_at: string;
-  ends_at: string;
-  usage_limit: number;
-  used_count: number;
-  active: boolean;
-};
-function localTime(value: string) {
-  const date = new Date(value);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
-    .toISOString()
-    .slice(0, 16);
-}
-export function Promotions() {
-  const { profile, hasShop } = useMarket();
-  const [items, setItems] = useState<Promo[]>([]);
-  const [now] = useState(() => new Date());
+import { MerchandisePromotions } from "./merchandise-promotions";
+import {
+  PromoEditor,
+  promoDate,
+  promoState,
+  type Promo,
+  type PromoInput,
+} from "./promo-editor";
 
+export function Promotions() {
+  const { profile } = useMarket();
+  return <PromotionsPage key={profile.id ?? "empty"} />;
+}
+function PromotionsPage() {
+  const [tab, setTab] = useState("promo");
+  return (
+    <>
+      <PageHeader
+        eyebrow="Развитие магазина"
+        title="Продвижение"
+        description="Промокоды, скидки на товары и подборки для каталога"
+      />
+      <div className="seller-promotion-tabs" aria-label="Виды продвижения">
+        {[
+          ["promo", "Промокоды"],
+          ["discounts", "Скидки на товары"],
+          ["collections", "Подборки"],
+        ].map(([value, label]) => (
+          <Button
+            key={value}
+            variant={tab === value ? "default" : "outline"}
+            aria-pressed={tab === value}
+            onClick={() => setTab(value)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      {tab === "promo" ? (
+        <PromotionsView />
+      ) : (
+        <MerchandisePromotions
+          key={tab}
+          kind={tab as "discounts" | "collections"}
+        />
+      )}
+    </>
+  );
+}
+function PromotionsView() {
+  const { hasShop } = useMarket();
+  const [items, setItems] = useState<Promo[] | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [filter, setFilter] = useState("all");
   const [editing, setEditing] = useState<Partial<Promo> | null>(null);
   const [removing, setRemoving] = useState<Promo | null>(null);
   const [pending, setPending] = useState(false);
@@ -37,48 +67,54 @@ export function Promotions() {
   const [notice, setNotice] = useState("");
   const load = useCallback(async () => {
     if (!hasShop) return;
-    const data = await api<Promo[]>("/seller/promotions");
-    setItems(data);
+    setItems(await api<Promo[]>("/seller/promotions"));
   }, [hasShop]);
   useEffect(() => {
     if (!hasShop) return;
     const controller = new AbortController();
     api<Promo[]>("/seller/promotions", { signal: controller.signal })
       .then(setItems)
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(e.message);
+      .catch((error) => {
+        if (!controller.signal.aborted) setError(error.message);
       });
     return () => controller.abort();
-  }, [hasShop, profile.id]);
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
+  }, [hasShop]);
+  useEffect(() => {
+    const update = () => {
+      if (!document.hidden) setNow(Date.now());
+    };
+    const timer = window.setInterval(update, 1000);
+    window.addEventListener("focus", update);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", update);
+    };
+  }, []);
+  async function save(value: PromoInput) {
     setPending(true);
     setError("");
     try {
       await api("/seller/promotions" + (editing?.id ? "/" + editing.id : ""), {
         method: editing?.id ? "PATCH" : "POST",
-        body: JSON.stringify({
-          name: data.get("name"),
-          code: data.get("code"),
-          discount_percent: Number(data.get("discount_percent")),
-          min_amount: Number(data.get("min_amount")),
-          starts_at: new Date(String(data.get("starts_at"))).toISOString(),
-          ends_at: new Date(String(data.get("ends_at"))).toISOString(),
-          usage_limit: Number(data.get("usage_limit")),
-          active: data.get("active") === "on",
-        }),
+        body: JSON.stringify(value),
       });
       await load();
       setEditing(null);
       setNotice("Промокод сохранён.");
-    } catch (e) {
+    } catch (error) {
       setError(
-        e instanceof Error ? e.message : "Не удалось сохранить промокод.",
+        error instanceof Error
+          ? error.message
+          : "Не удалось сохранить промокод.",
       );
     } finally {
       setPending(false);
     }
+  }
+  function edit(item: Partial<Promo>) {
+    setEditing(item);
+    setError("");
+    setNotice("");
   }
   async function toggle(item: Promo) {
     setPending(true);
@@ -90,36 +126,24 @@ export function Promotions() {
         body: JSON.stringify({ ...body, active: !item.active }),
       });
       await load();
-    } catch (e) {
+    } catch (error) {
       setError(
-        e instanceof Error ? e.message : "Не удалось изменить промокод.",
+        error instanceof Error
+          ? error.message
+          : "Не удалось изменить промокод.",
       );
     } finally {
       setPending(false);
     }
   }
+  const visible = (items ?? []).filter(
+    (item) =>
+      filter === "all" ||
+      (promoState(item, now) === "active") === (filter === "active"),
+  );
   return (
     <>
-      <PageHeader
-        eyebrow="Развитие магазина"
-        title="Продвижение"
-        description="Промокоды и скидки для покупателей"
-      >
-        <Button
-          disabled={!hasShop}
-          onClick={() => {
-            setEditing({
-              starts_at: new Date().toISOString(),
-              ends_at: new Date(Date.now() + 30 * 86400000).toISOString(),
-            });
-            setError("");
-          }}
-        >
-          <Plus size={16} />
-          Создать акцию
-        </Button>
-      </PageHeader>
-      {error && (
+      {error && !editing && !removing && (
         <p className="text-destructive mb-4" role="alert">
           {error}
         </p>
@@ -129,74 +153,135 @@ export function Promotions() {
           {notice}
         </p>
       )}
+      <div className="seller-promotion-toolbar">
+        <div className="seller-promo-filters" aria-label="Статус промокодов">
+          {[
+            ["all", "Все"],
+            ["active", "Активные"],
+            ["inactive", "Неактивные"],
+          ].map(([value, label]) => (
+            <Button
+              key={value}
+              variant={filter === value ? "default" : "outline"}
+              aria-pressed={filter === value}
+              onClick={() => setFilter(value)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        <Button disabled={!hasShop || pending} onClick={() => edit({})}>
+          <Plus size={16} />
+          Создать промокод
+        </Button>
+      </div>
       <div className="promotion-cards">
-        {items.map((item) => (
-          <Panel key={item.id}>
-            <div className="promotion-card">
-              <div className="flex justify-between gap-3">
-                <Badge>Промокод</Badge>
-                <Badge
-                  tone={
-                    !item.active
-                      ? "gray"
-                      : new Date(item.starts_at) > now
-                        ? "yellow"
-                        : new Date(item.ends_at) < now
-                          ? "gray"
-                          : "green"
-                  }
-                >
-                  {!item.active
-                    ? "Приостановлен"
-                    : new Date(item.ends_at) < now
-                      ? "Завершён"
-                      : new Date(item.starts_at) > now
-                        ? "Запланирован"
-                        : "Активный"}
-                </Badge>
-              </div>
-              <p className="seller-muted">{item.name}</p>
-              <h2>{item.code}</h2>
-              <p>
-                {item.discount_percent}% на заказ от{" "}
-                {formatPrice(item.min_amount)} · до{" "}
-                {new Date(item.ends_at).toLocaleDateString("ru-RU")}
-              </p>
-              <div className="promotion-card-bottom">
-                <strong>
-                  Использований: {item.used_count} / {item.usage_limit}
-                </strong>
-                <button disabled={pending} onClick={() => void toggle(item)}>
-                  {item.active
-                    ? new Date(item.starts_at) > now
-                      ? "Отменить запуск"
-                      : "Приостановить"
-                    : "Возобновить"}
-                </button>
-                <RowMenu label={"Промокод: " + item.code}>
-                  <DropdownMenu.Item
-                    className="seller-menu-item"
-                    onSelect={() => {
-                      setEditing(item);
-                      setError("");
+        {visible.map((item) => {
+          const phase = promoState(item, now);
+          return (
+            <Panel key={item.id}>
+              <div className="promotion-card">
+                <div className="flex justify-between gap-3">
+                  <Badge>Промокод</Badge>
+                  <Badge tone={phase === "active" ? "green" : "gray"}>
+                    {phase === "active" ? "Активный" : "Неактивный"}
+                  </Badge>
+                </div>
+                <p className="seller-muted">{item.name}</p>
+                <h2>{item.code}</h2>
+                <p>
+                  {item.discount_percent}% на заказ от{" "}
+                  {formatPrice(item.min_amount)}
+                </p>
+                <div className="seller-promo-period">
+                  <CalendarDays size={16} />
+                  <div>
+                    {phase === "scheduled" && <strong>Запланирован</strong>}
+                    <p>С {promoDate(item.starts_at)}</p>
+                    <p>До {promoDate(item.ends_at)}</p>
+                  </div>
+                </div>
+                {(phase === "expired" ||
+                  phase === "exhausted" ||
+                  phase === "disabled") && (
+                  <p className="seller-muted">
+                    {phase === "expired"
+                      ? "Период действия закончился"
+                      : phase === "exhausted"
+                        ? "Лимит использований исчерпан"
+                        : "Выключен вручную"}
+                  </p>
+                )}
+                <div className="promotion-card-bottom">
+                  <strong>
+                    Использований: {item.used_count} / {item.usage_limit}
+                  </strong>
+                  <button
+                    disabled={pending}
+                    onClick={() => {
+                      if (phase === "expired" || phase === "exhausted")
+                        edit(item);
+                      else void toggle(item);
                     }}
                   >
-                    Редактировать
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item
-                    className="seller-menu-item"
-                    onSelect={() => setRemoving(item)}
-                  >
-                    Удалить
-                  </DropdownMenu.Item>
-                </RowMenu>
+                    {phase === "expired"
+                      ? "Изменить период"
+                      : phase === "exhausted"
+                        ? "Изменить лимит"
+                        : item.active
+                          ? "Выключить"
+                          : "Включить"}
+                  </button>
+                  <RowMenu label={"Промокод: " + item.code}>
+                    <DropdownMenu.Item
+                      className="seller-menu-item"
+                      onSelect={() => edit(item)}
+                    >
+                      Редактировать
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item
+                      className="seller-menu-item"
+                      disabled={pending}
+                      onSelect={() => {
+                        setRemoving(item);
+                        setError("");
+                      }}
+                    >
+                      Удалить
+                    </DropdownMenu.Item>
+                  </RowMenu>
+                </div>
               </div>
+            </Panel>
+          );
+        })}
+        {items === null && !error && (
+          <Panel>
+            <div className="p-6 seller-muted" role="status">
+              Загрузка промокодов...
             </div>
           </Panel>
-        ))}
-        {!items.length && (
+        )}
+        {items !== null && !visible.length && (
           <Panel>
-            <div className="p-6 seller-muted">Промокодов пока нет</div>
+            <div className="seller-promo-empty">
+              <TicketPercent size={30} />
+              <h2>
+                {items.length
+                  ? "Промокодов с таким статусом нет"
+                  : "Промокодов пока нет"}
+              </h2>
+              <p className="seller-muted">
+                {items.length
+                  ? "Выберите другой фильтр"
+                  : "Создайте первый промокод и задайте условия скидки"}
+              </p>
+              {!items.length && (
+                <Button onClick={() => edit({})} disabled={!hasShop}>
+                  Создать промокод
+                </Button>
+              )}
+            </div>
           </Panel>
         )}
       </div>
@@ -205,114 +290,20 @@ export function Promotions() {
         onOpenChange={(value) => {
           if (!value && !pending) setEditing(null);
         }}
+        className="seller-promo-dialog"
         title={editing?.id ? "Редактировать промокод" : "Создать промокод"}
-        description="Скидка применяется при оформлении заказа в вашем магазине."
+        description="Настройте скидку, период действия и ограничения. Справа можно проверить условия перед сохранением."
       >
         {editing && (
-          <form
+          <PromoEditor
             key={editing.id ?? "new"}
-            className="admin-detail promo-form"
-            onSubmit={save}
-          >
-            <label className="seller-field">
-              Название
-              <Input
-                name="name"
-                defaultValue={editing.name}
-                required
-                maxLength={100}
-              />
-            </label>
-            <div className="seller-fields">
-              <label className="seller-field">
-                Промокод
-                <Input
-                  name="code"
-                  defaultValue={editing.code}
-                  required
-                  pattern="[A-Za-z0-9_-]{1,32}"
-                  maxLength={32}
-                />
-              </label>
-              <label className="seller-field">
-                Скидка, %
-                <Input
-                  type="number"
-                  name="discount_percent"
-                  defaultValue={editing.discount_percent ?? 10}
-                  min={1}
-                  max={100}
-                  required
-                />
-              </label>
-              <label className="seller-field">
-                Минимальная сумма, ₽
-                <Input
-                  type="number"
-                  name="min_amount"
-                  defaultValue={editing.min_amount ?? 0}
-                  min={0}
-                  step="0.01"
-                  required
-                />
-              </label>
-              <label className="seller-field">
-                Лимит использований
-                <Input
-                  type="number"
-                  name="usage_limit"
-                  defaultValue={editing.usage_limit ?? 100}
-                  min={1}
-                  max={1000000}
-                  required
-                />
-              </label>
-              <label className="seller-field">
-                Начало
-                <Input
-                  type="datetime-local"
-                  name="starts_at"
-                  defaultValue={localTime(
-                    editing.starts_at ?? now.toISOString(),
-                  )}
-                  required
-                />
-              </label>
-              <label className="seller-field">
-                Окончание
-                <Input
-                  type="datetime-local"
-                  name="ends_at"
-                  defaultValue={localTime(editing.ends_at ?? now.toISOString())}
-                  required
-                />
-              </label>
-            </div>
-            <label className="flex gap-2">
-              <input
-                type="checkbox"
-                name="active"
-                defaultChecked={editing.active ?? true}
-              />
-              Активен
-            </label>
-            {error && (
-              <p role="alert" className="text-destructive">
-                {error}
-              </p>
-            )}
-            <div className="flex gap-2">
-              <Button disabled={pending}>Сохранить</Button>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={pending}
-                onClick={() => setEditing(null)}
-              >
-                Отмена
-              </Button>
-            </div>
-          </form>
+            initial={editing}
+            now={now}
+            pending={pending}
+            error={error}
+            onSave={save}
+            onCancel={() => setEditing(null)}
+          />
         )}
       </FormDialog>
       <FormDialog
@@ -323,29 +314,45 @@ export function Promotions() {
         title="Удалить промокод?"
         description={removing?.code ?? ""}
       >
-        <Button
-          className="mt-4"
-          disabled={pending}
-          onClick={async () => {
-            if (!removing) return;
-            setPending(true);
-            try {
-              await api("/seller/promotions/" + removing.id, {
-                method: "DELETE",
-              });
-              setRemoving(null);
-              await load();
-            } catch (e) {
-              setError(
-                e instanceof Error ? e.message : "Не удалось удалить промокод.",
-              );
-            } finally {
-              setPending(false);
-            }
-          }}
-        >
-          Удалить
-        </Button>
+        {error && (
+          <p className="text-destructive mt-3" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="seller-form-actions">
+          <Button
+            disabled={pending}
+            onClick={async () => {
+              if (!removing) return;
+              setPending(true);
+              setError("");
+              try {
+                await api("/seller/promotions/" + removing.id, {
+                  method: "DELETE",
+                });
+                setRemoving(null);
+                await load();
+              } catch (error) {
+                setError(
+                  error instanceof Error
+                    ? error.message
+                    : "Не удалось удалить промокод.",
+                );
+              } finally {
+                setPending(false);
+              }
+            }}
+          >
+            Удалить
+          </Button>
+          <Button
+            variant="outline"
+            disabled={pending}
+            onClick={() => setRemoving(null)}
+          >
+            Отмена
+          </Button>
+        </div>
       </FormDialog>
     </>
   );

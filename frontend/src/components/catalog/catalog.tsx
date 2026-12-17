@@ -1,16 +1,9 @@
 "use client";
 
-import Link from "next/link";
-import Image from "next/image";
 import { DropdownMenu } from "radix-ui";
-import {
-  ArrowRight,
-  Check,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-} from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,6 +15,7 @@ import {
   type Product,
 } from "@/lib/market-store";
 import { storeLink } from "@/lib/shopping";
+import { CatalogCollections, useCatalogCollections } from "./collections";
 import { EmptyState, ProductCard } from "./storefront-ui";
 
 const sorts: Record<string, string> = {
@@ -29,17 +23,28 @@ const sorts: Record<string, string> = {
   price_asc: "Сначала дешевле",
   price_desc: "Сначала дороже",
 };
-export function Catalog() {
+export function Catalog({ collectionId }: { collectionId?: string }) {
   const { profile, categoryOptions, ready } = useMarket();
   const params = useSearchParams();
   const router = useRouter();
+  const collections = useCatalogCollections(
+    collectionId && profile.status === "approved" ? profile.id : undefined,
+  );
+  const collection = collections.items.find(
+    (item) => String(item.id) === collectionId,
+  );
+  const basePath = collectionId
+    ? "/catalog/collections/" + collectionId
+    : "/catalog";
   const [products, setProducts] = useState<Product[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
-  const category = params.get("category") ?? "";
-  const sort = sorts[params.get("sort") ?? ""] ? params.get("sort")! : "newest";
+  const category = collectionId ? "" : (params.get("category") ?? "");
+  const sort = sorts[params.get("sort") ?? ""]
+    ? params.get("sort")!
+    : "newest";
   const requestedPage = Number(params.get("page"));
   const page =
     Number.isSafeInteger(requestedPage) && requestedPage > 0
@@ -52,7 +57,11 @@ export function Catalog() {
       value ? next.set(key, value) : next.delete(key),
     );
     if (!("page" in patch)) next.delete("page");
-    router.push("/catalog?" + next, { scroll: false });
+    if (collectionId) {
+      next.delete("collection");
+      next.delete("category");
+    }
+    router.push(basePath + "?" + next, { scroll: false });
   }
   useEffect(() => {
     if (!ready || !profile.id) return;
@@ -65,16 +74,18 @@ export function Catalog() {
         shop_id: profile.id!,
         limit: "20",
         offset: String((page - 1) * 20),
-        sort: sort === "newest" ? "new" : sort,
         in_stock: search.get("stock") === "1" ? "available" : "all",
       });
+      request.set("sort", sort === "newest" ? "new" : sort);
+      if (collectionId) request.set("collection_id", collectionId);
       for (const [from, to] of [
         ["q", "q"],
         ["category", "category_id"],
         ["min", "min_price"],
         ["max", "max_price"],
       ])
-        if (search.get(from)) request.set(to, search.get(from)!);
+        if (search.get(from) && !(collectionId && from === "category"))
+          request.set(to, search.get(from)!);
       try {
         const data = await api<{ items: ApiProduct[]; total: number }>(
           "/catalog/products?" + request,
@@ -101,31 +112,62 @@ export function Catalog() {
     }
     void load();
     return () => controller.abort();
-  }, [ready, profile.id, categoryOptions, query, page, sort, retry]);
+  }, [
+    ready,
+    profile.id,
+    categoryOptions,
+    query,
+    page,
+    sort,
+    retry,
+    collectionId,
+  ]);
   if (!ready) return null;
   if (!profile.id) return <EmptyState title="Магазин не найден" />;
+  if (collectionId && collections.loading)
+    return (
+      <p role="status" className="shop-loading">
+        Загрузка подборки...
+      </p>
+    );
+  if (collectionId && (collections.error || !collection))
+    return (
+      <EmptyState title={collections.error || "Подборка не найдена"}>
+        <Link href={storeLink("/catalog", profile.id)}>
+          Вернуться в каталог
+        </Link>
+      </EmptyState>
+    );
   return (
-    <div className="shop-catalog-layout">
+    <div
+      className={
+        "shop-catalog-layout" + (collectionId ? " shop-collection-page" : "")
+      }
+    >
       <aside className="shop-filters" aria-label="Фильтры товаров">
-        <h2>Категории</h2>
-        <button
-          className={!category ? "is-active" : ""}
-          onClick={() => update({ category: "" })}
-        >
-          Все товары
-        </button>
-        {categoryOptions.map((item) => (
-          <button
-            key={item.id}
-            className={
-              (category === String(item.id) ? "is-active " : "") +
-              (item.parent_id ? "shop-subcategory" : "")
-            }
-            onClick={() => update({ category: String(item.id) })}
-          >
-            {item.name}
-          </button>
-        ))}
+        {!collectionId && (
+          <>
+            <h2>Категории</h2>
+            <button
+              className={!category ? "is-active" : ""}
+              onClick={() => update({ category: "" })}
+            >
+              Все товары
+            </button>
+            {categoryOptions.map((item) => (
+              <button
+                key={item.id}
+                className={
+                  (category === String(item.id) ? "is-active " : "") +
+                  (item.parent_id ? "shop-subcategory" : "")
+                }
+                onClick={() => update({ category: String(item.id) })}
+              >
+                {item.name}
+              </button>
+            ))}
+          </>
+        )}
         <form
           key={query}
           onSubmit={(event) => {
@@ -183,7 +225,9 @@ export function Catalog() {
             <Button
               type="button"
               variant="ghost"
-              onClick={() => router.push(storeLink("/catalog", profile.id))}
+              onClick={() =>
+                router.push(storeLink(basePath, profile.id), { scroll: false })
+              }
             >
               Сбросить фильтры
             </Button>
@@ -191,58 +235,24 @@ export function Catalog() {
         </form>
       </aside>
       <div className="shop-catalog-content">
-        <h1 className="shop-page-title">Каталог</h1>
-        <div className="shop-catalog-banners">
+        {collectionId && (
           <Link
+            className="shop-collection-back"
             href={storeLink("/catalog", profile.id)}
-            className="shop-banner-large"
           >
-            <span>
-              <small>Для дома</small>
-              <strong>
-                Уют в<br />
-                деталях
-              </strong>
-              <span className="shop-banner-link">
-                Керамика и декор
-                <ArrowRight size={12} />
-              </span>
-            </span>
-            <Image
-              src="/images/storefront/home-editorial.webp"
-              alt="Керамика и декор для дома"
-              fill
-              sizes="(max-width: 700px) 60vw, 40vw"
-              className="object-cover"
-            />
+            <ChevronLeft size={16} /> Вернуться в каталог
           </Link>
-          <Link
-            href={
-              storeLink("/catalog", profile.id) +
-              (profile.id ? "&" : "?") +
-              "max=1000"
-            }
-            className="shop-banner-small"
-          >
-            <span>
-              <small>Подборка</small>
-              <strong>До 1 000 ₽</strong>
-              <span className="shop-banner-link">
-                Выбрать подарок
-                <ArrowRight size={12} />
-              </span>
-            </span>
-            <Image
-              src="/images/storefront/vase.webp"
-              alt="Керамическая ваза"
-              fill
-              sizes="(max-width: 700px) 40vw, 20vw"
-              className="object-cover"
-            />
-          </Link>
-        </div>
+        )}
+        <h1 className="shop-page-title">{collection?.name ?? "Каталог"}</h1>
+        {!collectionId && <CatalogCollections />}
         <div className="shop-section-heading">
-          <h2>{params.get("q") ? "Результаты поиска" : "Выбрали для вас"}</h2>
+          <h2>
+            {params.get("q")
+              ? "Результаты поиска"
+              : collectionId
+                ? "Товары подборки"
+                : "Выбрали для вас"}
+          </h2>
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <Button variant="secondary" className="shop-sort">
@@ -303,8 +313,8 @@ export function Catalog() {
                 ))}
               </div>
             ) : (
-              <EmptyState title="Ничего не найдено">
-                <p className="shop-muted">По выбранным фильтрам нет товаров.</p>
+              <EmptyState title={params.get("q") || category || params.get("min") || params.get("max") || params.get("stock") ? "Ничего не найдено" : "В каталоге пока пусто"}>
+                <p className="shop-muted">{params.get("q") || category || params.get("min") || params.get("max") || params.get("stock") ? "По выбранным фильтрам нет товаров." : "Здесь появятся товары магазина."}</p>
               </EmptyState>
             )}
             {total > 20 && (

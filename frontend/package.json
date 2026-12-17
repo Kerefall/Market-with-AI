@@ -11,7 +11,9 @@
     "build": "next build",
     "start": "next start --hostname 127.0.0.1",
     "lint": "eslint .",
-    "typecheck": "next typegen && tsc --noEmit"
+    "typecheck": "next typegen && tsc --noEmit",
+    "test:shopping": "node --experimental-strip-types --test tests/shopping-storage.test.mjs",
+    "test:analytics": "node --experimental-strip-types --test tests/sales-series.test.mjs"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",

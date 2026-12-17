@@ -10,6 +10,9 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { shoppingStores, type CartEntry, type OrderReference } from "./shopping-storage";
+export type { OrderReference } from "./shopping-storage";
+import type { PaymentStatus } from "./order-payment";
 import { recordShopEvent } from "./shop-events";
 import { api } from "./api";
 import {
@@ -39,7 +42,7 @@ export type BuyerOrder = {
   delivery_method: DeliveryMethod;
   total_amount: number;
   status: "new" | "assembling" | "shipped" | "delivered" | "cancelled";
-  payment_status: "unpaid" | "paid" | "failed";
+  payment_status: PaymentStatus;
   created_at: string;
   items: {
     variant_id?: string;
@@ -52,101 +55,10 @@ export type BuyerOrder = {
   }[];
   history: { status: BuyerOrder["status"]; changed_at: string }[];
 };
-export type OrderReference = {
-  buyer_id?: number;
-  number: string;
-  email: string;
-  shop_id: number;
-  created_at: string;
-};
-type CartEntry = { id: string; quantity: number; selected: boolean };
 export type CartLine = CartEntry & { product: Product | null };
 
-function browserStore<T>(
-  key: string,
-  initial: T,
-  parse: (value: unknown) => T,
-) {
-  let raw: string | null | undefined;
-  let value = initial;
-  let persistent = true;
-  const event = key + "-change";
-  return {
-    server: () => initial,
-    read() {
-      if (!persistent) return value;
-      try {
-        const next = localStorage.getItem(key);
-        if (next !== raw) {
-          raw = next;
-          value = next ? parse(JSON.parse(next)) : initial;
-        }
-      } catch {
-        /* Корзина остаётся доступна в памяти, если хранилище браузера недоступно. */
-      }
-      return value;
-    },
-    write(next: T) {
-      value = next;
-      raw = JSON.stringify(next);
-      try {
-        localStorage.setItem(key, raw);
-      } catch {
-        persistent = false;
-      }
-      window.dispatchEvent(new Event(event));
-    },
-    subscribe(callback: () => void) {
-      const onStorage = (change: StorageEvent) => {
-        if (change.key === key || change.key === null) callback();
-      };
-      window.addEventListener(event, callback);
-      window.addEventListener("storage", onStorage);
-      return () => {
-        window.removeEventListener(event, callback);
-        window.removeEventListener("storage", onStorage);
-      };
-    },
-  };
-}
-const cartStore = browserStore<CartEntry[]>("market-cart-v1", [], (value) =>
-  Array.isArray(value)
-    ? value
-        .filter((item): item is CartEntry =>
-          Boolean(
-            item &&
-            typeof item.id === "string" &&
-            /^\d+(?::[A-Za-z0-9_-]{1,80})?$/.test(item.id) &&
-            Number.isInteger(item.quantity) &&
-            item.quantity > 0 &&
-            item.quantity <= 1000 &&
-            typeof item.selected === "boolean",
-          ),
-        )
-        .slice(0, 50)
-    : [],
-);
-const orderStore = browserStore<OrderReference[]>(
-  "market-orders-v1",
-  [],
-  (value) =>
-    Array.isArray(value)
-      ? value
-          .filter((item): item is OrderReference =>
-            Boolean(
-              item &&
-              typeof item.number === "string" &&
-              /^ORD-[A-Z0-9-]+$/.test(item.number) &&
-              typeof item.email === "string" &&
-              typeof item.created_at === "string" &&
-              Number.isInteger(item.shop_id),
-            ),
-          )
-          .slice(0, 50)
-      : [],
-);
-
-export function rememberOrder(order: BuyerOrder) {
+export function rememberOrder(order: BuyerOrder, userId?: number) {
+  const orderStore = shoppingStores(userId).orders;
   const reference = {
     buyer_id: order.buyer_id,
     number: order.number,
@@ -194,16 +106,22 @@ type ShoppingState = {
 const ShoppingContext = createContext<ShoppingState | null>(null);
 
 export function ShoppingProvider({ children }: { children: ReactNode }) {
+  const { user, ready } = useMarket();
+  const scope = ready ? (user?.id ?? "guest") : "loading";
+  return <AccountShoppingProvider key={scope}>{children}</AccountShoppingProvider>;
+}
+function AccountShoppingProvider({ children }: { children: ReactNode }) {
   const { categoryOptions, user, ready: marketReady } = useMarket();
   const userId = user?.id;
+  const { cart: cartStore, orders: orderStore } = shoppingStores(userId);
   const cart = useSyncExternalStore(
     cartStore.subscribe,
-    cartStore.read,
+    marketReady ? cartStore.read : cartStore.server,
     cartStore.server,
   );
   const allReferences = useSyncExternalStore(
     orderStore.subscribe,
-    orderStore.read,
+    marketReady ? orderStore.read : orderStore.server,
     orderStore.server,
   );
   const references = useMemo(
@@ -229,7 +147,8 @@ export function ShoppingProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
-      if (!ids || !categoryOptions.length) return;
+      if (!marketReady) return;
+      if (!ids) { setProducts({}); setRefreshing(false); setError(""); return; }
       setRefreshing(true);
       setError("");
       try {
@@ -270,14 +189,14 @@ export function ShoppingProvider({ children }: { children: ReactNode }) {
     }
     void load();
     return () => controller.abort();
-  }, [ids, revision, categoryOptions]);
+  }, [ids, revision, categoryOptions, marketReady]);
   useEffect(() => {
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
   }, [refresh]);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!marketReady || !userId) return;
     const controller = new AbortController();
     api<{ items: BuyerOrder[] }>("/buyer/orders?limit=100", {
       signal: controller.signal,
@@ -300,7 +219,7 @@ export function ShoppingProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [userId, revision]);
+  }, [userId, revision, marketReady, orderStore]);
   const lines = useMemo(
     () =>
       cart.map((item) => ({
@@ -331,6 +250,7 @@ export function ShoppingProvider({ children }: { children: ReactNode }) {
     refresh,
     count: cart.length,
     add(product, amount = 1, variantId) {
+      if (!marketReady) return false;
       const base = product;
       const variant = product.variantRows?.length
         ? (product.variantRows.find((v) => v.id === variantId) ??

@@ -43,7 +43,7 @@ func TestPasswordFlows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	for _, name := range []string{"0001_init.up.sql", "0004_frontend.up.sql", "0006_connected_ui.up.sql", "0011_email_outbox.up.sql", "0012_password_reset.up.sql"} {
+	for _, name := range []string{"0001_init.up.sql", "0004_frontend.up.sql", "0006_connected_ui.up.sql", "0011_email_outbox.up.sql", "0012_password_reset.up.sql", "0014_store_merchandising.up.sql"} {
 		sql, err := os.ReadFile(filepath.Join("..", "..", "migrations", name))
 		if err != nil {
 			t.Fatal(err)
@@ -52,6 +52,53 @@ func TestPasswordFlows(t *testing.T) {
 			t.Fatalf("migration %s: %v", name, err)
 		}
 	}
+
+	t.Run("пустой магазин и атомарная регистрация", func(t *testing.T) {
+		repo := NewRepository(pool)
+		buyer, err := repo.Create(ctx, "empty-buyer@example.test", "fixture", "buyer")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		if err = pool.QueryRow(ctx, "SELECT count(*) FROM shops WHERE owner_id=$1", buyer.ID).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("магазин покупателя: %d, %v", count, err)
+		}
+		seller, err := repo.Create(ctx, "empty-seller@example.test", "fixture", "seller")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var shopID int64
+		var name, status string
+		if err = pool.QueryRow(ctx, "SELECT id, name, status FROM shops WHERE owner_id=$1", seller.ID).Scan(&shopID, &name, &status); err != nil {
+			t.Fatal(err)
+		}
+		if name != "Мой магазин" || status != "pending" {
+			t.Fatalf("магазин: %s %s", name, status)
+		}
+		for _, table := range []string{"products", "orders"} {
+			if err = pool.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE shop_id=$1", shopID).Scan(&count); err != nil || count != 0 {
+				t.Fatalf("%s: %d, %v", table, count, err)
+			}
+		}
+		if _, err = repo.Create(ctx, seller.Email, "fixture", "seller"); err != ErrEmailTaken {
+			t.Fatalf("дубликат: %v", err)
+		}
+		if err = pool.QueryRow(ctx, "SELECT count(*) FROM shops WHERE owner_id=$1", seller.ID).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("дублирование магазина: %d %v", count, err)
+		}
+		if _, err = pool.Exec(ctx, "ALTER TABLE shops ADD CONSTRAINT fixture_shop_failure CHECK (name <> 'Мой магазин') NOT VALID"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = repo.Create(ctx, "rollback@example.test", "fixture", "seller"); err == nil {
+			t.Fatal("ожидалась ошибка создания магазина")
+		}
+		if _, err = pool.Exec(ctx, "ALTER TABLE shops DROP CONSTRAINT fixture_shop_failure"); err != nil {
+			t.Fatal(err)
+		}
+		if err = pool.QueryRow(ctx, "SELECT count(*) FROM users WHERE email='rollback@example.test'").Scan(&count); err != nil || count != 0 {
+			t.Fatalf("регистрация должна откатиться целиком: %d %v", count, err)
+		}
+	})
 
 	h := NewHandler(NewService(NewRepository(pool), testSecret))
 	r := chi.NewRouter()

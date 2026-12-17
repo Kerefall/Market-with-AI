@@ -26,7 +26,7 @@ let previous: string | null | undefined;
 let cached = empty;
 function read() {
   try {
-    const raw = localStorage.getItem("market-favorites-v1");
+    const raw = localStorage.getItem("market-favorites-v2:guest");
     if (raw !== previous) {
       previous = raw;
       const value = JSON.parse(raw ?? "[]");
@@ -69,7 +69,7 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
       });
     return () => controller.abort();
   }, [ready, userId]);
-  const ids = userId ? (server?.userId === userId ? server.ids : empty) : guest;
+  const ids = !ready ? empty : userId ? (server?.userId === userId ? server.ids : empty) : guest;
   async function toggle(id: string) {
     if (pending) return;
     setPending(true);
@@ -83,7 +83,7 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
       const next = has ? ids.filter((item) => item !== id) : [...ids, id];
       if (userId) setServer({ userId, ids: next });
       else {
-        localStorage.setItem("market-favorites-v1", JSON.stringify(next));
+        localStorage.setItem("market-favorites-v2:guest", JSON.stringify(next));
         window.dispatchEvent(new Event("market-favorites-change"));
       }
     } catch (e) {

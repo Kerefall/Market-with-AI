@@ -2,12 +2,23 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
+    public retryAfter?: number,
   ) {
     super(message);
   }
 }
 
 const messages: Record<string, string> = {
+ "order must be paid before fulfillment": "Дождитесь оплаты заказа перед сборкой или отправкой.",
+  "promo code already exists": "Промокод с таким кодом уже существует.",
+  "invalid promotion fields": "Проверьте условия и период действия промокода.",
+  "invalid merchandising fields": "Укажите название и выберите товары.",
+  "select products from your shop": "Выберите товары из текущего магазина.",
+  "invalid discount period or percent":
+    "Проверьте размер скидки и даты её действия.",
+  "invalid or expired reset token":
+    "Ссылка недействительна или срок её действия истёк. Запросите новое письмо.",
+  "current password is incorrect": "Текущий пароль указан неверно.",
   "checkout request does not match":
     "Данные оформления изменились. Проверьте заказ и повторите попытку.",
   "invalid checkout request":
@@ -73,7 +84,17 @@ export async function api<T>(
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const raw = String(data.error ?? "");
+    const retrySeconds = Number(response.headers.get("retry-after"));
+    const retryAfter =
+      Number.isFinite(retrySeconds) && retrySeconds > 0
+        ? Math.ceil(retrySeconds)
+        : undefined;
     const message =
+      (response.status === 429
+        ? retryAfter
+          ? `Слишком много запросов. Повторите через ${retryAfter} сек.`
+          : "Слишком много запросов. Попробуйте позже."
+        : undefined) ??
       messages[raw] ??
       (raw.includes("email") && raw.includes("already")
         ? "Этот email уже зарегистрирован."
@@ -86,7 +107,7 @@ export async function api<T>(
               : response.status === 409
                 ? "Данные изменились. Обновите страницу и попробуйте снова."
                 : "Не удалось выполнить запрос. Проверьте данные и попробуйте снова.");
-    throw new ApiError(message, response.status);
+    throw new ApiError(message, response.status, retryAfter);
   }
   return data as T;
 }

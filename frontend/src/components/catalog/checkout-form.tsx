@@ -162,7 +162,7 @@ function CheckoutFields({
   function completeCheckout(result: CheckoutBatch) {
     completed.current = true;
     onDraftChange?.(null);
-    clearCheckoutRequest();
+    clearCheckoutRequest(userId);
     const query = new URLSearchParams({
       orders: result.orders.map((order) => order.number).join(","),
       shop: profile.id || String(result.orders[0].shop_id),
@@ -175,7 +175,7 @@ function CheckoutFields({
     if (order.status === "cancelled") {
       setBatch(null);
       setAutoPay(false);
-      clearCheckoutRequest();
+      clearCheckoutRequest(userId);
       setError("Заказ отменён. Проверьте оформление перед повторной оплатой.");
       refresh();
       return;
@@ -279,17 +279,17 @@ function CheckoutFields({
           quantity: item.quantity,
         })),
       };
-      const request_id = await checkoutRequestId(JSON.stringify(payload));
+      const request_id = await checkoutRequestId(JSON.stringify(payload), userId);
       const result = await api<{ orders: BuyerOrder[] }>("/orders", {
         method: "POST",
         body: JSON.stringify({ ...payload, request_id }),
       });
       if (!result.orders.length) throw new Error("Не удалось создать заказ.");
       if (result.orders.some((order) => order.status === "cancelled")) {
-        clearCheckoutRequest();
+        clearCheckoutRequest(userId);
         throw new Error("Заказ отменён. Попробуйте оформить его ещё раз.");
       }
-      result.orders.forEach(rememberOrder);
+      result.orders.forEach((order) => rememberOrder(order, userId));
       const created = {
         orders: result.orders,
         lineIds: selected.map((item) => item.id),

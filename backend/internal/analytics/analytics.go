@@ -78,7 +78,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 
 	err := h.pool.QueryRow(ctx,
 		`SELECT COALESCE(SUM(total_amount), 0)::float8, COUNT(*) FROM orders
-		 WHERE shop_id = $1 AND status <> 'cancelled' AND created_at >= $2 AND created_at < $3`,
+		 WHERE shop_id = $1 AND status <> 'cancelled' AND (payment_status='paid' OR total_amount=0) AND created_at >= $2 AND created_at < $3`,
 		shopID, from, until).Scan(&res.Revenue, &res.OrdersCount)
 	if err != nil {
 		httpx.Internal(w, err)
@@ -102,7 +102,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.pool.Query(ctx,
 		`SELECT oi.product_id, MAX(oi.product_name), SUM(oi.quantity)::int, SUM(oi.quantity * oi.unit_price * CASE WHEN o.total_amount+o.discount_amount>0 THEN o.total_amount/(o.total_amount+o.discount_amount) ELSE 0 END)::float8
 		 FROM order_items oi JOIN orders o ON o.id = oi.order_id
-		 WHERE o.shop_id = $1 AND o.status <> 'cancelled' AND o.created_at >= $2 AND o.created_at < $3
+		 WHERE o.shop_id = $1 AND o.status <> 'cancelled' AND (o.payment_status='paid' OR o.total_amount=0) AND o.created_at >= $2 AND o.created_at < $3
 		 GROUP BY oi.product_id ORDER BY `+sortColumn+` LIMIT 5`, shopID, from, until)
 	if err != nil {
 		httpx.Internal(w, err)
@@ -126,7 +126,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	rows, err = h.pool.Query(ctx,
 		`SELECT to_char(created_at, 'YYYY-MM-DD'), COUNT(*)::int, SUM(total_amount)::float8
 		 FROM orders
-		 WHERE shop_id = $1 AND status <> 'cancelled' AND created_at >= $2 AND created_at < $3
+		 WHERE shop_id = $1 AND status <> 'cancelled' AND (payment_status='paid' OR total_amount=0) AND created_at >= $2 AND created_at < $3
 		 GROUP BY 1 ORDER BY 1`, shopID, from, until)
 	if err != nil {
 		httpx.Internal(w, err)
@@ -167,7 +167,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, err)
 		return
 	}
-	rows, err = h.pool.Query(ctx, "SELECT p.id,p.name,COALESCE(c.name,'') FROM products p LEFT JOIN categories c ON c.id=p.category_id WHERE p.shop_id=$1 AND p.deleted_at IS NULL AND p.status='published' AND NOT p.is_hidden AND NOT EXISTS(SELECT 1 FROM order_items oi JOIN orders o ON o.id=oi.order_id WHERE oi.product_id=p.id AND o.status<>'cancelled' AND o.created_at>=$2 AND o.created_at<$3) ORDER BY p.id LIMIT 100", shopID, from, until)
+	rows, err = h.pool.Query(ctx, "SELECT p.id,p.name,COALESCE(c.name,'') FROM products p LEFT JOIN categories c ON c.id=p.category_id WHERE p.shop_id=$1 AND p.deleted_at IS NULL AND p.status='published' AND NOT p.is_hidden AND NOT EXISTS(SELECT 1 FROM order_items oi JOIN orders o ON o.id=oi.order_id WHERE oi.product_id=p.id AND o.status<>'cancelled' AND (o.payment_status='paid' OR o.total_amount=0) AND o.created_at>=$2 AND o.created_at<$3) ORDER BY p.id LIMIT 100", shopID, from, until)
 	if err != nil {
 		httpx.Internal(w, err)
 		return

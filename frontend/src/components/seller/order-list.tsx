@@ -1,10 +1,14 @@
 "use client";
+import { DatePicker } from "@/components/ui/date-picker";
+import { SelectField } from "@/components/ui/select";
 
 import { useState } from "react";
+import Link from "next/link";
 import { DropdownMenu } from "radix-ui";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { deliveryNames } from "@/lib/shopping";
+import { canFulfill, orderPaymentLabel } from "@/lib/order-payment";
+import { CancelOrderDialog } from "./cancel-order-dialog";
 import { changeOrderStatus, formatPrice, useMarket } from "@/lib/market-store";
 import {
   formatDate,
@@ -22,7 +26,9 @@ const nextStatuses: Record<SellerOrder["status"], SellerOrder["status"][]> = {
 };
 
 export function OrderList() {
-  const { orders } = useMarket();
+  const { orders, refresh } = useMarket();
+  const [cancelling, setCancelling] = useState<SellerOrder>();
+  const [pendingId, setPendingId] = useState<string>();
   const [search, setSearch] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -56,7 +62,7 @@ export function OrderList() {
               aria-label="Поиск заказов"
             />
             <div className="flex items-center gap-3">
-              <Input
+              <DatePicker
                 type="date"
                 className="w-40"
                 aria-label="Заказы с даты"
@@ -64,7 +70,7 @@ export function OrderList() {
                 onChange={(event) => setFrom(event.target.value)}
               />
               <span className="seller-muted">−</span>
-              <Input
+              <DatePicker
                 type="date"
                 className="w-40"
                 aria-label="Заказы по дату"
@@ -72,7 +78,7 @@ export function OrderList() {
                 onChange={(event) => setTo(event.target.value)}
               />
             </div>
-            <select
+            <SelectField
               className="seller-select"
               aria-label="Статус заказа"
               value={status}
@@ -84,7 +90,7 @@ export function OrderList() {
                   {title}
                 </option>
               ))}
-            </select>
+            </SelectField>
           </div>
         }
       >
@@ -112,13 +118,20 @@ export function OrderList() {
             <tbody>
               {visible.map((order) => (
                 <tr key={order.id}>
-                  <td>{order.number || "#" + order.id}</td>
+                  <td>
+                    <Link
+                      className="seller-order-link"
+                      href={"/seller/orders/" + order.id}
+                    >
+                      {order.number || "#" + order.id}
+                    </Link>
+                  </td>
                   <td>{order.customer}</td>
                   <td>{formatDate(order.date)}</td>
                   <td>{formatPrice(order.amount).replace("₽", "").trim()}</td>
                   <td>
                     <Badge tone={order.paid ? "green" : "orange"}>
-                      {order.paid ? "Оплачен" : "Не оплачен"}
+                      {orderPaymentLabel(order.paymentStatus, order.amount, order.status)}
                     </Badge>
                   </td>
                   <td>{formatDate(order.shipBy)}</td>
@@ -141,30 +154,39 @@ export function OrderList() {
                     </Badge>
                   </td>
                   <td>
-                    {nextStatuses[order.status].length > 0 && (
-                      <RowMenu label={"Действия с заказом #" + order.id}>
-                        {nextStatuses[order.status].map((next) => (
-                          <DropdownMenu.Item
-                            key={next}
-                            className="seller-menu-item"
-                            onSelect={async () => {
-                              try {
-                                await changeOrderStatus(order.id, next);
-                                setError("");
-                              } catch (error) {
-                                setError(
-                                  error instanceof Error
-                                    ? error.message
-                                    : "Не удалось изменить статус заказа.",
-                                );
-                              }
-                            }}
-                          >
-                            {orderStatuses[next]}
-                          </DropdownMenu.Item>
-                        ))}
-                      </RowMenu>
-                    )}
+                    <RowMenu label={"Действия с заказом #" + order.id}>
+                      <DropdownMenu.Item asChild className="seller-menu-item">
+                        <Link href={"/seller/orders/" + order.id}>
+                          Открыть заказ
+                        </Link>
+                      </DropdownMenu.Item>
+                      {order.status === "cancelled" && order.paymentStatus === "paid" && order.amount > 0 && (
+                        <DropdownMenu.Item className="seller-menu-item" onSelect={() => setCancelling(order)}>Оформить возврат</DropdownMenu.Item>
+                      )}
+                      {nextStatuses[order.status].map((next) => (
+                        <DropdownMenu.Item
+                          key={next}
+                          className="seller-menu-item"
+                          disabled={pendingId === order.id || (next !== "cancelled" && !canFulfill(order.paymentStatus, order.amount))}
+                          onSelect={async () => {
+                            if (next === "cancelled") { setCancelling(order); return; }
+                            setPendingId(order.id);
+                            try {
+                              await changeOrderStatus(order.id, next);
+                              setError("");
+                            } catch (error) {
+                              setError(
+                                error instanceof Error
+                                  ? error.message
+                                  : "Не удалось изменить статус заказа.",
+                              );
+                            } finally { setPendingId(undefined); }
+                          }}
+                        >
+                          {orderStatuses[next]}
+                        </DropdownMenu.Item>
+                      ))}
+                    </RowMenu>
                   </td>
                 </tr>
               ))}
@@ -177,6 +199,15 @@ export function OrderList() {
           )}
         </div>
       </Panel>
+      {cancelling && (
+        <CancelOrderDialog
+          key={cancelling.id}
+          order={cancelling}
+          open
+          onOpenChange={(open) => { if (!open) setCancelling(undefined); }}
+          onCancelled={refresh}
+        />
+      )}
       {(invalidDates || error) && (
         <p className="mt-3 text-destructive" role="alert">
           {invalidDates

@@ -56,7 +56,7 @@ func (h *Handler) CancelMine(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 404, "order not found")
 		return
 	}
-	if (status != "new" && status != "assembling") || paid == "paid" {
+	if (status != "new" && status != "assembling") || (paid == "paid" || paid == "refund_pending" || paid == "refunded" || paid == "refund_failed") {
 		httpx.Error(w, 409, "order cannot be cancelled")
 		return
 	}

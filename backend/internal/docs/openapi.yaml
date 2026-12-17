@@ -126,6 +126,8 @@ components:
         owner_id: { type: integer }
         name: { type: string }
         logo_url: { type: string }
+        hero_image_url: { type: string }
+        footer_image_url: { type: string }
         description: { type: string }
         contacts: { type: string }
         status: { type: string, enum: [pending, approved, rejected, blocked] }
@@ -142,8 +144,44 @@ components:
         bank_account: { type: string }
         name: { type: string }
         logo_url: { type: string }
+        hero_image_url: { type: string }
+        footer_image_url: { type: string }
         description: { type: string }
         contacts: { type: string }
+    CollectionInput:
+      type: object
+      required: [name, product_ids, active]
+      properties:
+        name: { type: string, maxLength: 100 }
+        description: { type: string, maxLength: 1000 }
+        cover_image_url: { type: string }
+        product_ids:
+          {
+            type: array,
+            minItems: 1,
+            maxItems: 200,
+            uniqueItems: true,
+            items: { type: integer },
+          }
+        active: { type: boolean }
+    ProductDiscountInput:
+      type: object
+      required:
+        [name, product_ids, discount_percent, starts_at, ends_at, active]
+      properties:
+        name: { type: string, maxLength: 100 }
+        product_ids:
+          {
+            type: array,
+            minItems: 1,
+            maxItems: 200,
+            uniqueItems: true,
+            items: { type: integer },
+          }
+        discount_percent: { type: integer, minimum: 1, maximum: 100 }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        active: { type: boolean }
     Attribute:
       type: object
       properties:
@@ -264,7 +302,7 @@ components:
             type: string,
             enum: [new, assembling, shipped, delivered, cancelled],
           }
-        payment_status: { type: string, enum: [unpaid, paid, failed] }
+        payment_status: { type: string, enum: [unpaid, paid, failed, refund_pending, refunded, refund_failed] }
         created_at: { type: string, format: date-time }
         items:
           { type: array, items: { $ref: "#/components/schemas/OrderItem" } }
@@ -282,7 +320,12 @@ components:
       required:
         [customer_name, customer_phone, customer_email, delivery_address, items]
       properties:
-        request_id: { type: string, format: uuid, description: Повтор запроса с тем же идентификатором и данными возвращает ранее созданные заказы }
+        request_id:
+          {
+            type: string,
+            format: uuid,
+            description: Повтор запроса с тем же идентификатором и данными возвращает ранее созданные заказы,
+          }
         customer_name: { type: string }
         customer_phone: { type: string }
         customer_email: { type: string }
@@ -339,6 +382,8 @@ components:
         name: { type: string }
         description: { type: string }
         logo_url: { type: string }
+        hero_image_url: { type: string }
+        footer_image_url: { type: string }
         contacts: { type: string }
         phone: { type: string }
         email: { type: string }
@@ -538,7 +583,10 @@ paths:
                 password: { type: string, minLength: 8 }
       responses:
         "200": { description: "Пароль изменён, можно входить" }
-        "400": { description: "Ссылка неверная, просрочена или уже использована; или слишком короткий пароль" }
+        "400":
+          {
+            description: "Ссылка неверная, просрочена или уже использована; или слишком короткий пароль",
+          }
         "429": { $ref: "#/components/responses/TooManyRequests" }
   /api/shop:
     get:
@@ -813,7 +861,8 @@ paths:
   /api/seller/orders/{id}/status:
     patch:
       tags: [Seller orders]
-      summary: "Сменить статус: new → assembling → shipped → delivered; cancelled из new/assembling (остатки возвращаются)"
+      summary: "Сменить статус оплаченного заказа; cancelled из new/assembling возвращает остатки и ставит возврат оплаты в очередь"
+      description: Повторная отмена не меняет склад и историю. Для ранее отменённого оплаченного заказа она оформляет только возврат. Статус оплаты становится refund_pending, затем refunded или refund_failed.
       security: [{ bearerAuth: [] }]
       parameters: [{ $ref: "#/components/parameters/Id" }]
       requestBody:
@@ -1026,8 +1075,17 @@ paths:
                         created_at: { type: string, format: date-time }
                   average: { type: number }
                   count: { type: integer }
-                  can_review: { type: boolean, description: Есть доставленный заказ с этим товаром }
-                  mine: { type: object, nullable: true, description: "Свой отзыв в любом статусе (pending, published, rejected)" }
+                  can_review:
+                    {
+                      type: boolean,
+                      description: Есть доставленный заказ с этим товаром,
+                    }
+                  mine:
+                    {
+                      type: object,
+                      nullable: true,
+                      description: "Свой отзыв в любом статусе (pending, published, rejected)",
+                    }
     post:
       tags: [Catalog]
       summary: Оставить или изменить свой отзыв
@@ -1084,7 +1142,12 @@ paths:
               required: [shop_id, session_id, event]
               properties:
                 shop_id: { type: integer }
-                session_id: { type: string, format: uuid, description: Анонимный id сессии в нижнем регистре }
+                session_id:
+                  {
+                    type: string,
+                    format: uuid,
+                    description: Анонимный id сессии в нижнем регистре,
+                  }
                 event: { type: string, enum: [view, cart, checkout] }
       responses:
         "204": { description: Учтено }
@@ -1114,7 +1177,11 @@ paths:
                     required: [product_id, quantity]
                     properties:
                       product_id: { type: integer }
-                      variant_id: { type: string, description: Обязателен для товаров с вариантами }
+                      variant_id:
+                        {
+                          type: string,
+                          description: Обязателен для товаров с вариантами,
+                        }
                       quantity: { type: integer, minimum: 1, maximum: 1000 }
       responses:
         "200":
@@ -1128,13 +1195,23 @@ paths:
                   discount_amount: { type: number }
                   total: { type: number }
                   code: { type: string }
-        "400": { description: "Неверный или неприменимый промокод, недоступный товар" }
+        "400":
+          {
+            description: "Неверный или неприменимый промокод, недоступный товар",
+          }
         "409": { description: Недостаточно товара }
         "429": { $ref: "#/components/responses/TooManyRequests" }
   /api/catalog/categories:
     get:
       tags: [Catalog]
       summary: Дерево категорий (плоский список с parent_id)
+      parameters:
+        - {
+            name: shop_id,
+            in: query,
+            description: Только категории опубликованных товаров магазина и их родители,
+            schema: { type: integer },
+          }
       responses:
         "200":
           description: ok
@@ -1495,6 +1572,14 @@ paths:
       responses:
         "200": { description: "code: 0" }
 
+  /api/payments/cloudpayments/refund:
+    post:
+      tags: [Orders (buyer)]
+      summary: "Webhook CloudPayments: полный возврат оплаты"
+      description: Подпись HMAC, исходная транзакция и полная сумма обязательны. Повторное уведомление не меняет остатки и не создаёт повторный возврат.
+      responses:
+        "200": { description: "code: 0 — возврат принят, 13 — уведомление отклонено" }
+
   /api/payments/config:
     get:
       tags: [Orders (buyer)]
@@ -1509,7 +1594,11 @@ paths:
                 properties:
                   provider: { type: string, enum: [cloudpayments] }
                   enabled: { type: boolean }
-                  demo: { type: boolean, description: Явно включённый режим учебного стенда с публичным виджетом }
+                  demo:
+                    {
+                      type: boolean,
+                      description: Явно включённый режим учебного стенда с публичным виджетом,
+                    }
 
   /api/shops:
     get:
@@ -1698,7 +1787,7 @@ paths:
     post:
       tags: [Orders (buyer)]
       summary: Сверка транзакции с API CloudPayments
-      parameters: [{ $ref: '#/components/parameters/Number' }]
+      parameters: [{ $ref: "#/components/parameters/Number" }]
       requestBody:
         required: true
         content:
@@ -1708,21 +1797,25 @@ paths:
               required: [email]
               properties:
                 email: { type: string, format: email }
-                transaction_id: { type: string, description: При отсутствии платёж ищется по номеру заказа }
+                transaction_id:
+                  {
+                    type: string,
+                    description: При отсутствии платёж ищется по номеру заказа,
+                  }
       responses:
-        '200':
+        "200":
           description: Проверенный статус оплаты
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  payment_status: { type: string, enum: [unpaid, paid, failed] }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '409': { description: Транзакция не соответствует заказу }
-        '502': { description: Платёжный сервис недоступен }
-        '503': { description: Онлайн-оплата не настроена }
+                  payment_status: { type: string, enum: [unpaid, paid, failed, refund_pending, refunded, refund_failed] }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { description: Транзакция не соответствует заказу }
+        "502": { description: Платёжный сервис недоступен }
+        "503": { description: Онлайн-оплата не настроена }
 
   /api/orders/{number}/payment/demo-complete:
     post:
@@ -1732,7 +1825,7 @@ paths:
         Доступен только при CLOUDPAYMENTS_PUBLIC_DEMO=true и отсутствии ключей собственного терминала.
         Записывает provider=cloudpayments_demo. Реальное списание не подтверждает.
         В рабочем режиме маршрут отсутствует. Повторный запрос не создаёт дополнительный платёж.
-      parameters: [{ $ref: '#/components/parameters/Number' }]
+      parameters: [{ $ref: "#/components/parameters/Number" }]
       requestBody:
         required: true
         content:
@@ -1744,7 +1837,105 @@ paths:
                 email: { type: string, format: email }
                 transaction_id: { type: string }
       responses:
-        '200': { description: Заказ отмечен оплаченным на учебном стенде }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        "200": { description: Заказ отмечен оплаченным на учебном стенде }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/seller/collections:
+    get:
+      summary: Список записей продвижения своего магазина
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Список с product_ids }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      summary: Создать подборку
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CollectionInput" }
+      responses:
+        "200": { description: Сохранённая запись с product_ids }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /api/seller/collections/{id}:
+    patch:
+      summary: Изменить подборку
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CollectionInput" }
+      responses:
+        "200": { description: Сохранённая запись с product_ids }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      summary: Удалить подборку
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "204": { description: Удалено }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/seller/discounts:
+    get:
+      summary: Список записей продвижения своего магазина
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Список с product_ids }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      summary: Создать скидку на товары
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProductDiscountInput" }
+      responses:
+        "200": { description: Сохранённая запись с product_ids }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /api/seller/discounts/{id}:
+    patch:
+      summary: Изменить скидку на товары
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProductDiscountInput" }
+      responses:
+        "200": { description: Сохранённая запись с product_ids }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      summary: Удалить скидку на товары
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "204": { description: Удалено }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/catalog/shops/{id}/collections:
+    get:
+      summary: Активные подборки с опубликованными товарами магазина
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Подборки в порядке создания
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: integer }
+                    name: { type: string }
+                    description: { type: string }
+                    cover_image_url: { type: string }
+                    product_count: { type: integer }

@@ -1,11 +1,22 @@
+"use client";
+
 import Image from "next/image";
 import { ImageIcon } from "lucide-react";
 
-export function ProductPhoto({ photo, name }: { photo: string; name: string }) {
+export function ProductPhoto({ photo, name, natural = false }: { photo: string; name: string; natural?: boolean }) {
   return (
-    <div className="relative flex aspect-4/3 items-center justify-center overflow-hidden rounded-lg bg-muted">
+    <div className={"shop-product-photo relative flex aspect-4/3 items-center justify-center overflow-hidden rounded-lg bg-muted" + (natural && photo ? " is-natural" : "")}>
       {photo ? (
-        <Image src={photo} alt={name} fill unoptimized className="object-contain" />
+        <div className="shop-product-photo-content">
+          <Image
+            key={photo}
+            src={photo}
+            alt={name}
+            width={600}
+            height={800}
+            unoptimized
+          />
+        </div>
       ) : (
         <span className="flex items-center gap-2 text-sm text-muted-foreground">
           <ImageIcon aria-hidden="true" className="size-4" />

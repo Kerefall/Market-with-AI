@@ -78,11 +78,11 @@ func (h *Handler) record(ctx context.Context, o *orderRow, id string, amount flo
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var paid string
-	if err = tx.QueryRow(ctx, "SELECT payment_status FROM orders WHERE id=$1 FOR UPDATE", o.id).Scan(&paid); err != nil {
+	var paid, status string
+	if err = tx.QueryRow(ctx, "SELECT payment_status,status FROM orders WHERE id=$1 FOR UPDATE", o.id).Scan(&paid, &status); err != nil {
 		return err
 	}
-	if !success && paid == "paid" {
+	if !success && (paid == "paid" || paid == "refund_pending" || paid == "refunded" || paid == "refund_failed") {
 		return nil
 	}
 	paymentStatus, orderStatus := "failed", "failed"
@@ -97,6 +97,16 @@ func (h *Handler) record(ctx context.Context, o *orderRow, id string, amount flo
 	}
 	if tag.RowsAffected() == 0 {
 		return errors.New("payment transaction does not match order")
+	}
+	// Позднее подтверждение отменённого заказа запускает возврат вместо восстановления заказа.
+	if success && status == "cancelled" {
+		if err = QueueRefund(ctx, tx, o.id); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
+	if success && (paid == "refund_pending" || paid == "refunded" || paid == "refund_failed") {
+		return tx.Commit(ctx)
 	}
 	if _, err = tx.Exec(ctx, "UPDATE orders SET payment_status=$2 WHERE id=$1", o.id, orderStatus); err != nil {
 		return err
@@ -135,7 +145,9 @@ func (h *Handler) sync(ctx context.Context, number string, o *orderRow, id int64
 		if err = h.record(ctx, o, strconv.FormatInt(t.ID, 10), t.Amount, true); err != nil {
 			return "", err
 		}
-		return "paid", nil
+		var current string
+		err = h.pool.QueryRow(ctx, "SELECT payment_status FROM orders WHERE id=$1", o.id).Scan(&current)
+		return current, err
 	case "Declined", "Cancelled":
 		if err = h.record(ctx, o, strconv.FormatInt(t.ID, 10), t.Amount, false); err != nil {
 			return "", err
@@ -185,8 +197,8 @@ func (h *Handler) Verify(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, err)
 		return
 	}
-	if o.payStatus == "paid" {
-		httpx.JSON(w, 200, map[string]string{"payment_status": "paid"})
+	if o.payStatus == "paid" || o.payStatus == "refund_pending" || o.payStatus == "refunded" || o.payStatus == "refund_failed" {
+		httpx.JSON(w, 200, map[string]string{"payment_status": o.payStatus})
 		return
 	}
 	status, err := h.sync(r.Context(), number, &o, id)

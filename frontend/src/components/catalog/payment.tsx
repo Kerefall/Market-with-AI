@@ -93,7 +93,7 @@ export function OrderPayment({
   const payable =
     paymentsEnabled &&
     order.total_amount > 0 &&
-    order.payment_status !== "paid" &&
+    ["unpaid", "failed"].includes(order.payment_status) &&
     order.status !== "cancelled";
 
   useEffect(() => {
@@ -269,6 +269,15 @@ export function OrderPayment({
         { signal: controller.signal },
       );
       delete intent.autoClose;
+      intent.skin = "classic";
+      intent.appearance = {
+        colors: {
+          primaryButtonColor: "#b71419",
+          primaryHoverButtonColor: "#a31217",
+          primaryButtonTextColor: "#ffffff",
+          primaryButtonHoverTextColor: "#ffffff",
+        },
+      };
       const widget = new window.cp.CloudPayments();
       // Подтверждение сохраняется сразу после успеха, а окно закрывает сам покупатель.
       widget.oncomplete = finish;

@@ -1,31 +1,35 @@
 "use client";
-import Image from "next/image";
+import { DatePicker } from "@/components/ui/date-picker";
+import { SelectField } from "@/components/ui/select";
 import Link from "next/link";
 import { Popover } from "radix-ui";
-import { CalendarDays, ChevronRight } from "lucide-react";
+import { CalendarDays } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { useId, useState } from "react";
 import { formatPrice, useMarket, type Analytics } from "@/lib/market-store";
+import { salesSeries, type SalesMetric } from "@/lib/sales-series";
+import { useSalesAnalytics } from "@/lib/use-sales-analytics";
+import { MetricSparkline } from "./metric-sparkline";
 import { PageHeader, Panel, ProductThumbnail } from "./seller-ui";
 export function SalesChart({
   data,
   days = 7,
+  from,
+  to,
 }: {
   data: Analytics["by_day"];
   days?: number;
+  from?: string;
+  to?: string;
 }) {
+  const gradient = useId();
   const [today] = useState(() =>
-    new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Yekaterinburg" }),
+    new Date().toISOString().slice(0, 10),
   );
-  const byDate = new Map(data.map((day) => [day.date, day]));
-  const series = Array.from({ length: days }, (_, index) => {
-    const date = new Date(today + "T12:00:00Z");
-    date.setUTCDate(date.getUTCDate() - days + 1 + index);
-    const key = date.toISOString().slice(0, 10);
-    return byDate.get(key) ?? { date: key, revenue: 0, orders: 0 };
-  });
+  const end = to ?? today;
+  const start = new Date(end + "T00:00:00Z");
+  start.setUTCDate(start.getUTCDate() - days + 1);
+  const series = salesSeries(data, from ?? start.toISOString().slice(0, 10), end);
 
   const max = Math.max(1, ...series.map((day) => day.revenue));
   const width = 900,
@@ -45,7 +49,7 @@ export function SalesChart({
         aria-label="Выручка по дням"
       >
         <defs>
-          <linearGradient id="revenue-fill" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#0c8462" stopOpacity=".25" />
             <stop offset="100%" stopColor="#0c8462" stopOpacity="0" />
           </linearGradient>
@@ -64,7 +68,7 @@ export function SalesChart({
           <>
             <polygon
               points={`${pad},${height - pad} ${line} ${points.at(-1)?.x},${height - pad}`}
-              fill="url(#revenue-fill)"
+              fill={`url(#${gradient})`}
             />
             <polyline
               points={line}
@@ -78,7 +82,7 @@ export function SalesChart({
                 key={point.date}
                 cx={point.x}
                 cy={point.y}
-                r="4"
+                r={days > 30 ? "2" : "4"}
                 fill="#0c8462"
               >
                 <title>
@@ -110,7 +114,7 @@ export function SalesChart({
             </span>
           ))}
       </div>
-      {!points.length && (
+      {!series.some((day) => day.orders > 0 || day.revenue > 0) && (
         <p className="seller-muted">За выбранный период продаж пока нет.</p>
       )}
     </div>
@@ -118,28 +122,13 @@ export function SalesChart({
 }
 
 export function SellerAnalytics() {
-  const { profile, hasShop, products } = useMarket();
+  const { products } = useMarket();
   const [days, setDays] = useState(7);
   const [sort, setSort] = useState("revenue");
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
   const [open, setOpen] = useState(false);
-  const [data, setData] = useState<Analytics | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    if (!hasShop) return;
-    const controller = new AbortController();
-    const params = new URLSearchParams({ days: String(days), sort });
-    if (range) {
-      params.set("from", range.from);
-      params.set("to", range.to);
-    }
-    api<Analytics>("/seller/analytics?" + params, { signal: controller.signal })
-      .then(setData)
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(e.message);
-      });
-    return () => controller.abort();
-  }, [hasShop, profile.id, days, sort, range]);
+  const [rangeError, setRangeError] = useState("");
+  const { data, error, loading, refresh } = useSalesAnalytics(days, sort, range);
   const statuses = [
     { key: "new", name: "Новые", color: "#80cda9" },
     { key: "assembling", name: "Собираются", color: "#a1e9d8" },
@@ -173,7 +162,7 @@ export function SellerAnalytics() {
         description="Подробная статистика продаж, заказов и эффективности магазина"
       >
         <div className="analytics-period" role="group" aria-label="Период">
-          {[7, 30, 90].map((value) => (
+          {[7, 30, 90, 180].map((value) => (
             <button
               type="button"
               key={value}
@@ -181,58 +170,71 @@ export function SellerAnalytics() {
               onClick={() => {
                 setRange(null);
                 setDays(value);
-                setError("");
               }}
             >
               {value} дней
             </button>
           ))}
         </div>
-        <Popover.Root open={open} onOpenChange={setOpen}>
+        <Popover.Root open={open} onOpenChange={(value) => { setOpen(value); setRangeError(""); }}>
           <Popover.Trigger asChild>
             <Button variant="outline" className="analytics-calendar">
               <CalendarDays size={14} />
-              {shortDate(data?.from)} - {shortDate(data?.to)}
+              {data?.from && data.to
+                ? shortDate(data.from) + " — " + shortDate(data.to)
+                : "Выбрать даты"}
             </Button>
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Content
-              className="seller-app seller-menu p-4"
+              className="seller-theme seller-menu seller-analytics-range"
+              aria-label="Произвольный период аналитики"
               align="end"
-              sideOffset={6}
+              sideOffset={8}
+              collisionPadding={12}
             >
               <form
-                className="grid gap-3"
+                className="seller-analytics-range-form"
                 onSubmit={(e) => {
                   e.preventDefault();
                   const form = new FormData(e.currentTarget);
-                  setRange({
-                    from: String(form.get("from")),
-                    to: String(form.get("to")),
-                  });
-                  setError("");
+                  const from = String(form.get("from") ?? "");
+                  const to = String(form.get("to") ?? "");
+                  const length = (Date.parse(to) - Date.parse(from)) / 86400000 + 1;
+                  if (!Number.isFinite(length) || length < 1 || length > 366) {
+                    setRangeError("Выберите период от 1 до 366 дней.");
+                    return;
+                  }
+                  setRange({ from, to });
                   setOpen(false);
                 }}
               >
+                <h2>Период аналитики</h2>
                 <label className="seller-field">
-                  С
-                  <Input
+                  Дата начала
+                  <DatePicker
                     type="date"
                     name="from"
+                    aria-label="Дата начала периода"
                     defaultValue={range?.from ?? data?.from}
                     required
                   />
                 </label>
                 <label className="seller-field">
-                  По
-                  <Input
+                  Дата окончания
+                  <DatePicker
                     type="date"
                     name="to"
+                    aria-label="Дата окончания периода"
                     defaultValue={range?.to ?? data?.to}
                     required
                   />
                 </label>
-                <Button>Применить</Button>
+                {rangeError && <p className="text-destructive" role="alert">{rangeError}</p>}
+                <div className="seller-analytics-range-actions">
+                  <Button type="button" variant="outline" onClick={() => setOpen(false)}>Отмена</Button>
+                  <Button type="submit">Применить</Button>
+                </div>
               </form>
             </Popover.Content>
           </Popover.Portal>
@@ -241,30 +243,31 @@ export function SellerAnalytics() {
       {error && (
         <p role="alert" className="text-destructive mb-4">
           {error}
+          <Button variant="ghost" onClick={refresh}>Повторить</Button>
         </p>
       )}
+      {loading && <p className="seller-muted mb-4" role="status">Загрузка статистики...</p>}
       <div className="analytics-stats">
         {[
           {
             label: "Выручка",
-            value: formatPrice(data?.revenue ?? 0),
-            image: "revenue.png",
+            value: data ? formatPrice(data.revenue) : "—",
+            metric: "revenue" as SalesMetric,
           },
           {
             label: "Прибыль",
             value: data?.profit == null ? "−" : formatPrice(data.profit),
-            image: "",
             note: "Нет данных о себестоимости",
           },
           {
             label: "Средний чек",
-            value: formatPrice(data?.avg_check ?? 0),
-            image: "average-order.png",
+            value: data ? formatPrice(data.avg_check) : "—",
+            metric: "average" as SalesMetric,
           },
           {
             label: "Заказы",
-            value: String(data?.orders_count ?? 0),
-            image: "orders.png",
+            value: data ? String(data.orders_count) : "—",
+            metric: "orders" as SalesMetric,
           },
         ].map((item) => (
           <Panel key={item.label}>
@@ -276,15 +279,7 @@ export function SellerAnalytics() {
                   <small className="seller-muted">{item.note}</small>
                 )}
               </div>
-              {item.image && (
-                <Image
-                  src={"/images/overview/" + item.image}
-                  width={66}
-                  height={66}
-                  alt=""
-                  unoptimized
-                />
-              )}
+              {item.metric && <MetricSparkline data={data} metric={item.metric} label={item.label} />}
             </div>
           </Panel>
         ))}
@@ -323,16 +318,13 @@ export function SellerAnalytics() {
                     "%"
                   : "−"}
               </strong>
-              <small className="seller-muted">
-                По сессиям покупателей за период
-              </small>
             </aside>
           </div>
         </Panel>
         <Panel
           title="Топ товаров"
           tools={
-            <select
+            <SelectField
               className="seller-select"
               value={sort}
               aria-label="Сортировка топа товаров"
@@ -340,7 +332,7 @@ export function SellerAnalytics() {
             >
               <option value="revenue">По выручке</option>
               <option value="sold">По продажам</option>
-            </select>
+            </SelectField>
           }
         >
           <div className="analytics-product-list">
@@ -369,14 +361,6 @@ export function SellerAnalytics() {
             {!data?.top_products?.length && (
               <p className="seller-muted">Продаж пока нет</p>
             )}
-          </div>
-          <div className="analytics-all">
-            <Button asChild size="sm" variant="outline">
-              <Link href="/seller/products">
-                Все товары
-                <ChevronRight size={14} />
-              </Link>
-            </Button>
           </div>
         </Panel>
       </div>

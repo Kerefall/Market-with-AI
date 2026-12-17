@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { ChevronRight, Store } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -88,18 +87,12 @@ export function ProductDetails({ id }: { id: string }) {
                 aria-pressed={photo === index}
                 onClick={() => setPhoto(index)}
               >
-                <Image
-                  src={image}
-                  alt=""
-                  fill
-                  sizes="70px"
-                  unoptimized
-                  className="object-cover"
-                />
+                <ProductPhoto photo={image} name="" />
               </button>
             ))}
           </div>
           <ProductPhoto
+            natural
             photo={images[Math.min(photo, images.length - 1)] ?? ""}
             name={product.name}
           />
@@ -159,9 +152,10 @@ export function ProductDetails({ id }: { id: string }) {
               </div>
             ))}
           </dl>
-          {product.details && (
-            <p className="shop-product-description">{product.details}</p>
-          )}
+          {product.details &&
+            product.details.trim() !== product.description.trim() && (
+              <p className="shop-product-description">{product.details}</p>
+            )}
           {!descriptionOpen && product.description && (
             <p className="shop-product-description">{product.description}</p>
           )}

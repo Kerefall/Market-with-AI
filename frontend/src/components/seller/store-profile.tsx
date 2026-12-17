@@ -1,14 +1,14 @@
 "use client";
+import { SelectField } from "@/components/ui/select";
 
-import Image from "next/image";
-import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { Plus, Store, X } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { selectShop, saveStoreProfile, useMarket } from "@/lib/market-store";
 import { api } from "@/lib/api";
-import { readImage } from "@/lib/read-image";
+import { SellerImagePicker } from "./image-picker";
 import { FormDialog, PageHeader, Panel } from "./seller-ui";
 
 export function StoreProfileForm() {
@@ -22,29 +22,9 @@ function StoreProfileEditor() {
   const [logo, setLogo] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [reading, setReading] = useState(false);
-  const fileInput = useRef<HTMLInputElement>(null);
+  const [heroImage, setHeroImage] = useState<string>();
+  const [footerImage, setFooterImage] = useState<string>();
   const currentLogo = logo ?? profile.logo ?? "";
-
-  async function changeLogo(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    event.target.value = "";
-    setReading(true);
-    setMessage(undefined);
-    try {
-      setLogo(await readImage(file));
-    } catch (error) {
-      setMessage({
-        error: true,
-        text:
-          error instanceof Error
-            ? error.message
-            : "Не удалось прочитать логотип.",
-      });
-    } finally {
-      setReading(false);
-    }
-  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -56,7 +36,7 @@ function StoreProfileEditor() {
     }
     setSaving(true);
     try {
-      await saveStoreProfile({
+      const saved = await saveStoreProfile({
         ...profile,
         name: value("name"),
         description: value("description"),
@@ -68,7 +48,12 @@ function StoreProfileEditor() {
         address: value("address"),
         bankAccount: value("bankAccount"),
         logo: currentLogo,
+        heroImage: heroImage ?? profile.heroImage ?? "",
+        footerImage: footerImage ?? profile.footerImage ?? "",
       });
+      setLogo(saved.logo ?? "");
+      setHeroImage(saved.heroImage ?? "");
+      setFooterImage(saved.footerImage ?? "");
       setMessage({ text: "Профиль сохранён." });
     } catch (error) {
       setMessage({
@@ -126,52 +111,34 @@ function StoreProfileEditor() {
               }
             >
               <div className="seller-panel-body">
-                <div className="mb-5 flex max-w-72 items-center gap-3 rounded-xl border p-2">
-                  <span className="seller-store-avatar">
-                    {currentLogo ? (
-                      <Image
-                        src={currentLogo}
-                        width={36}
-                        height={36}
-                        alt="Логотип магазина"
-                        unoptimized
-                        className="h-9 w-9 rounded-md object-contain"
-                      />
-                    ) : (
-                      <Store size={22} />
-                    )}
-                  </span>
-                  <button
-                    type="button"
-                    className="flex-1 text-left"
+                <div className="seller-store-images">
+                  <SellerImagePicker
+                    label="Логотип"
+                    showReplace
+                    square
+                    value={currentLogo}
+                    onChange={setLogo}
                     disabled={reading || saving}
-                    onClick={() => fileInput.current?.click()}
-                  >
-                    <span>Логотип</span>
-                    <span className="seller-muted block text-xs">
-                      {reading ? "Загрузка..." : "PNG, JPG, WebP"}
-                    </span>
-                  </button>
-                  {currentLogo && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      disabled={reading || saving}
-                      aria-label="Удалить логотип"
-                      onClick={() => setLogo("")}
-                    >
-                      <X size={14} />
-                    </Button>
-                  )}
-                  <input
-                    ref={fileInput}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={changeLogo}
-                    className="sr-only"
-                    aria-label="Загрузить логотип магазина"
+                    onReadingChange={setReading}
+                    onError={(text) => setMessage({ text, error: true })}
+                  />
+                  <SellerImagePicker
+                    label="Картинка на главной"
+                    showReplace
+                    value={heroImage ?? profile.heroImage ?? ""}
+                    onChange={setHeroImage}
                     disabled={reading || saving}
+                    onReadingChange={setReading}
+                    onError={(text) => setMessage({ text, error: true })}
+                  />
+                  <SellerImagePicker
+                    label="Картинка в нижнем блоке"
+                    showReplace
+                    value={footerImage ?? profile.footerImage ?? ""}
+                    onChange={setFooterImage}
+                    disabled={reading || saving}
+                    onReadingChange={setReading}
+                    onError={(text) => setMessage({ text, error: true })}
                   />
                 </div>
                 <div className="seller-fields">
@@ -207,7 +174,7 @@ function StoreProfileEditor() {
                   </label>
                   <label className="seller-field">
                     Организационно-правовая форма
-                    <select
+                    <SelectField
                       className="seller-select"
                       name="legalForm"
                       defaultValue={profile.legalForm ?? ""}
@@ -216,7 +183,7 @@ function StoreProfileEditor() {
                       <option>ИП</option>
                       <option>ООО</option>
                       <option>Самозанятый</option>
-                    </select>
+                    </SelectField>
                   </label>
                   <label className="seller-field">
                     Юридическое наименование
@@ -282,6 +249,8 @@ function StoreProfileEditor() {
                       aria-pressed={shop.id === profile.id}
                       onClick={() => {
                         setLogo(undefined);
+                        setHeroImage(undefined);
+                        setFooterImage(undefined);
                         setMessage(undefined);
                         selectShop(shop.id!);
                       }}
@@ -303,6 +272,8 @@ function StoreProfileEditor() {
               disabled={reading || saving}
               onClick={() => {
                 setLogo(undefined);
+                setHeroImage(undefined);
+                setFooterImage(undefined);
                 setMessage(undefined);
               }}
             >
@@ -342,6 +313,8 @@ function StoreProfileEditor() {
                 }),
               });
               setLogo(undefined);
+              setHeroImage(undefined);
+              setFooterImage(undefined);
               setAdding(false);
               selectShop(String(shop.id));
             } catch (e) {

@@ -1,4 +1,5 @@
 "use client";
+import { SelectField } from "@/components/ui/select";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { DropdownMenu } from "radix-ui";
 import { Button } from "@/components/ui/button";
@@ -65,7 +66,9 @@ function date(value?: string) {
 async function all<T>(endpoint: string, signal?: AbortSignal) {
   const items: T[] = [];
   for (let offset = 0; ; offset += 100) {
-    const page = await api<T[]>(endpoint + "?limit=100&offset=" + offset,{signal});
+    const page = await api<T[]>(endpoint + "?limit=100&offset=" + offset, {
+      signal,
+    });
     items.push(...page);
     if (page.length < 100) return items;
   }
@@ -231,7 +234,7 @@ export function AdminPanel({ section }: { section: string }) {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            <select
+            <SelectField
               className="seller-select"
               value={status}
               aria-label="Статус"
@@ -265,7 +268,7 @@ export function AdminPanel({ section }: { section: string }) {
                     </option>
                   ))
               )}
-            </select>
+            </SelectField>
           </div>
         </div>
         <div className="seller-table-scroll">
@@ -518,7 +521,7 @@ export function AdminPanel({ section }: { section: string }) {
               <>
                 <label className="seller-field">
                   Роль
-                  <select
+                  <SelectField
                     className="seller-select"
                     name="role"
                     defaultValue={selected.role}
@@ -526,7 +529,7 @@ export function AdminPanel({ section }: { section: string }) {
                     <option value="buyer">Покупатель</option>
                     <option value="seller">Продавец</option>
                     <option value="admin">Администратор</option>
-                  </select>
+                  </SelectField>
                 </label>
                 <label className="flex items-center gap-2">
                   <input
@@ -541,7 +544,7 @@ export function AdminPanel({ section }: { section: string }) {
               <>
                 <label className="seller-field">
                   Решение
-                  <select
+                  <SelectField
                     value={decision}
                     className="seller-select"
                     required
@@ -558,7 +561,7 @@ export function AdminPanel({ section }: { section: string }) {
                     >
                       {section === "shops" ? "Заблокировать" : "Отклонить"}
                     </option>
-                  </select>
+                  </SelectField>
                 </label>
                 {["rejected", "blocked"].includes(decision) && (
                   <label className="seller-field">

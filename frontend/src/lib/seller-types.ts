@@ -1,3 +1,5 @@
+import type { PaymentStatus } from "./order-payment";
+
 export type SellerOrder = {
   id: string;
   number?: string;
@@ -5,6 +7,7 @@ export type SellerOrder = {
   date: string;
   amount: number;
   paid: boolean;
+  paymentStatus: PaymentStatus;
   shipBy: string;
   delivery: string;
   deliveryMethod?: "courier" | "pickup" | "collection";

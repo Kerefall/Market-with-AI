@@ -1,4 +1,5 @@
 "use client";
+import { SelectField } from "@/components/ui/select";
 
 import { useState, type FormEvent } from "react";
 import { DropdownMenu } from "radix-ui";
@@ -121,7 +122,7 @@ export function Inventory() {
                 aria-label="Поиск по складу"
                 className="w-40"
               />
-              <select
+              <SelectField
                 className="seller-select"
                 aria-label="Наличие товара"
                 value={stockFilter}
@@ -130,7 +131,7 @@ export function Inventory() {
                 <option value="">Все</option>
                 <option value="low">Заканчивается</option>
                 <option value="empty">Нет в наличии</option>
-              </select>
+              </SelectField>
             </div>
           }
         >
@@ -187,7 +188,7 @@ export function Inventory() {
         <Panel
           title="История движений"
           tools={
-            <select
+            <SelectField
               className="seller-select"
               aria-label="Тип движения"
               value={movementFilter}
@@ -199,7 +200,7 @@ export function Inventory() {
                   {label}
                 </option>
               ))}
-            </select>
+            </SelectField>
           }
         >
           <div>
@@ -271,7 +272,7 @@ export function Inventory() {
         <form onSubmit={submit}>
           <label className="seller-field">
             Товар
-            <select
+            <SelectField
               name="product"
               className="seller-select"
               required
@@ -289,7 +290,7 @@ export function Inventory() {
                   {product.name}
                 </option>
               ))}
-            </select>
+            </SelectField>
           </label>
           {Boolean(
             products.find((p) => p.id === operation?.productId)?.variantRows
@@ -297,7 +298,7 @@ export function Inventory() {
           ) && (
             <label className="seller-field">
               Вариант
-              <select
+              <SelectField
                 key={operation?.productId}
                 name="variant"
                 required
@@ -311,7 +312,7 @@ export function Inventory() {
                       {v.stock} шт.)
                     </option>
                   ))}
-              </select>
+              </SelectField>
             </label>
           )}
           <label className="seller-field">

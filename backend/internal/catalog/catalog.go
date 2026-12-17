@@ -39,19 +39,20 @@ type Product struct {
 	Tags        string    `json:"tags"`
 	Variants    string    `json:"variants"`
 
-	ID          int64       `json:"id"`
-	ShopID      int64       `json:"shop_id"`
-	CategoryID  *int64      `json:"category_id"`
-	Name        string      `json:"name"`
-	Description string      `json:"description"`
-	Price       float64     `json:"price"`
-	Stock       int         `json:"stock"`
-	Status      string      `json:"status"` // pending | published | rejected
-	IsHidden    bool        `json:"is_hidden"`
-	CreatedAt   time.Time   `json:"created_at"`
-	UpdatedAt   time.Time   `json:"updated_at"`
-	Images      []Image     `json:"images"`
-	Attributes  []Attribute `json:"attributes"`
+	ID            int64       `json:"id"`
+	ShopID        int64       `json:"shop_id"`
+	CategoryID    *int64      `json:"category_id"`
+	Name          string      `json:"name"`
+	Description   string      `json:"description"`
+	Price         float64     `json:"price"`
+	OriginalPrice float64     `json:"original_price,omitempty"`
+	Stock         int         `json:"stock"`
+	Status        string      `json:"status"` // pending | published | rejected
+	IsHidden      bool        `json:"is_hidden"`
+	CreatedAt     time.Time   `json:"created_at"`
+	UpdatedAt     time.Time   `json:"updated_at"`
+	Images        []Image     `json:"images"`
+	Attributes    []Attribute `json:"attributes"`
 }
 
 const productCols = "p.id, p.shop_id, p.category_id, p.name, p.description, p.price::float8, p.stock, p.status, p.is_hidden, p.created_at, p.updated_at, p.sku, p.brand, p.details, p.tags, p.variants, p.variant_rows"
@@ -584,11 +585,14 @@ func (h *Handler) PublicList(w http.ResponseWriter, r *http.Request) {
 	if v := httpx.QueryInt(r, "shop_id", 0); v > 0 {
 		add("p.shop_id = ?", int64(v))
 	}
+	if v := httpx.QueryInt(r, "collection_id", 0); v > 0 {
+		add("EXISTS (SELECT 1 FROM shop_collection_items ci JOIN shop_collections c ON c.id=ci.collection_id WHERE ci.product_id=p.id AND c.id=? AND c.shop_id=p.shop_id AND c.active)", int64(v))
+	}
 	if v, ok := httpx.QueryFloat(r, "min_price"); ok {
-		add("p.price >= ?", v)
+		add("effective_product_price(p.id,p.price,now()) >= ?", v)
 	}
 	if v, ok := httpx.QueryFloat(r, "max_price"); ok {
-		add("p.price <= ?", v)
+		add("effective_product_price(p.id,p.price,now()) <= ?", v)
 	}
 	order := "p.id DESC"
 	if rank != "" {
@@ -596,9 +600,9 @@ func (h *Handler) PublicList(w http.ResponseWriter, r *http.Request) {
 	}
 	switch qp.Get("sort") {
 	case "price_asc":
-		order = "p.price ASC, p.id DESC"
+		order = "effective_product_price(p.id,p.price,now()) ASC, p.id DESC"
 	case "price_desc":
-		order = "p.price DESC, p.id DESC"
+		order = "effective_product_price(p.id,p.price,now()) DESC, p.id DESC"
 	case "new":
 		order = "p.id DESC"
 	}
@@ -620,6 +624,10 @@ func (h *Handler) PublicList(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, err)
 		return
 	}
+	if err = h.publicPrices(r.Context(), items); err != nil {
+		httpx.Internal(w, err)
+		return
+	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
 }
 
@@ -637,11 +645,21 @@ func (h *Handler) PublicGet(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, err)
 		return
 	}
+	if err = h.publicPrices(r.Context(), []*Product{p}); err != nil {
+		httpx.Internal(w, err)
+		return
+	}
 	httpx.JSON(w, http.StatusOK, p)
 }
 
 func (h *Handler) Categories(w http.ResponseWriter, r *http.Request) {
-	rows, err := h.pool.Query(r.Context(), "SELECT id, name, parent_id FROM categories ORDER BY id")
+	query := "SELECT id, name, parent_id FROM categories ORDER BY id"
+	var args []any
+	if sid := httpx.QueryInt(r, "shop_id", 0); sid > 0 {
+		args = []any{int64(sid)}
+		query = `WITH RECURSIVE selected AS (SELECT c.id,c.name,c.parent_id FROM categories c WHERE EXISTS (SELECT 1 FROM products p JOIN shops s ON s.id=p.shop_id WHERE p.category_id=c.id AND p.shop_id=$1 AND p.status='published' AND NOT p.is_hidden AND p.deleted_at IS NULL AND s.status='approved') UNION SELECT c.id,c.name,c.parent_id FROM categories c JOIN selected child ON child.parent_id=c.id) SELECT id,name,parent_id FROM selected ORDER BY id`
+	}
+	rows, err := h.pool.Query(r.Context(), query, args...)
 	if err != nil {
 		httpx.Internal(w, err)
 		return

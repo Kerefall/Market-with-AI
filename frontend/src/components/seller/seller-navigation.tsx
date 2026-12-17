@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { selectShop, useMarket } from "@/lib/market-store";
+import { PasswordChange } from "./password-change";
 
 const navigation = [
   { href: "/seller/overview", label: "Обзор", icon: House },
@@ -62,7 +63,17 @@ export function SellerNavigation() {
           className="seller-store-link"
         >
           <span className="seller-store-avatar">
-            <Store size={20} aria-hidden="true" />
+            {profile.logo ? (
+              <Image
+                src={profile.logo}
+                alt={"Логотип магазина «" + profile.name + "»"}
+                width={36}
+                height={36}
+                unoptimized
+              />
+            ) : (
+              <Store size={20} aria-hidden="true" />
+            )}
           </span>
           <span className="min-w-0 flex-1 truncate">
             {profile.name || "Мой магазин"}
@@ -143,32 +154,35 @@ export function SellerNavigation() {
           );
         })}
       </nav>
-      <div className="seller-user">
-        <span className="seller-user-avatar">
-          <Image
-            src="/images/user-avatar.jpg"
-            alt="Аватар пользователя"
-            width={32}
-            height={32}
-            className="size-8 rounded-full object-cover"
-            unoptimized
-          />
-        </span>
-        <span className="flex-1">
-          {user?.email}
-          <small>Владелец</small>
-        </span>
-        <button
-          type="button"
-          aria-label="Выйти"
-          onClick={async () => {
-            await api("/auth/logout", { method: "POST" });
-            router.replace("/login");
-            router.refresh();
-          }}
-        >
-          <LogOut size={17} className="text-muted-foreground" />
-        </button>
+      <div className="mt-auto">
+        <PasswordChange />
+        <div className="seller-user">
+          <span className="seller-user-avatar">
+            <Image
+              src="/images/user-avatar.jpg"
+              alt="Аватар пользователя"
+              width={32}
+              height={32}
+              className="size-8 rounded-full object-cover"
+              unoptimized
+            />
+          </span>
+          <span className="flex-1">
+            {user?.email}
+            <small>Владелец</small>
+          </span>
+          <button
+            type="button"
+            aria-label="Выйти"
+            onClick={async () => {
+              await api("/auth/logout", { method: "POST" });
+              router.replace("/login");
+              router.refresh();
+            }}
+          >
+            <LogOut size={17} className="text-muted-foreground" />
+          </button>
+        </div>
       </div>
     </aside>
   );

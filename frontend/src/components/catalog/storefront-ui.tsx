@@ -9,16 +9,33 @@ import { useFavorites } from "@/lib/favorites";
 import { useShopping } from "@/lib/shopping";
 import { ProductPhoto } from "./product-photo";
 
-export function Wordmark({ priority = false }: { priority?: boolean }) {
+export function Wordmark({
+  priority = false,
+  logo,
+}: {
+  priority?: boolean;
+  logo?: string;
+}) {
   return (
-    <Image
-      src="/images/brand/market-header.svg"
-      alt="market"
-      width={256}
-      height={32}
-      priority={priority}
-      className="shop-wordmark"
-    />
+    <span className="shop-wordmark">
+      <Image
+        src={logo || "/images/brand/market-icon.svg"}
+        alt={logo ? "Логотип магазина" : "Значок Market"}
+        width={32}
+        height={32}
+        priority={priority}
+        unoptimized
+        className="shop-wordmark-icon"
+      />
+      <Image
+        src="/images/brand/market-word.svg"
+        alt="market"
+        width={224}
+        height={32}
+        priority={priority}
+        className="shop-wordmark-text"
+      />
+    </span>
   );
 }
 export function Quantity({
@@ -92,7 +109,14 @@ export function ProductCard({ product }: { product: Product }) {
       </Link>
       <div className="shop-product-bottom">
         <div className="shop-product-caption">
-          <strong>{formatPrice(product.price)}</strong>
+          <strong>
+            {formatPrice(product.price)}
+            {product.originalPrice && product.originalPrice > product.price ? (
+              <small className="shop-product-original-price">
+                {formatPrice(product.originalPrice)}
+              </small>
+            ) : null}
+          </strong>
           <Link className="shop-product-name" href={"/catalog/" + product.id}>
             {product.name}
           </Link>

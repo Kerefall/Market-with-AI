@@ -26,23 +26,25 @@ type Shop struct {
 	Address     string `json:"address"`
 	BankAccount string `json:"bank_account"`
 
-	ID          int64     `json:"id"`
-	OwnerID     int64     `json:"owner_id"`
-	Name        string    `json:"name"`
-	LogoURL     string    `json:"logo_url"`
-	Description string    `json:"description"`
-	Contacts    string    `json:"contacts"`
-	Status      string    `json:"status"` // pending | approved | rejected
-	CreatedAt   time.Time `json:"created_at"`
+	ID             int64     `json:"id"`
+	OwnerID        int64     `json:"owner_id"`
+	Name           string    `json:"name"`
+	LogoURL        string    `json:"logo_url"`
+	HeroImageURL   string    `json:"hero_image_url"`
+	FooterImageURL string    `json:"footer_image_url"`
+	Description    string    `json:"description"`
+	Contacts       string    `json:"contacts"`
+	Status         string    `json:"status"` // pending | approved | rejected
+	CreatedAt      time.Time `json:"created_at"`
 }
 
-const Cols = "id, owner_id, name, logo_url, description, contacts, status, created_at, phone, email, legal_form, legal_name, tax_id, address, bank_account"
+const Cols = "id, owner_id, name, logo_url, description, contacts, status, created_at, phone, email, legal_form, legal_name, tax_id, address, bank_account, hero_image_url, footer_image_url"
 
 type scanner interface{ Scan(dest ...any) error }
 
 func Scan(s scanner) (*Shop, error) {
 	var sh Shop
-	if err := s.Scan(&sh.ID, &sh.OwnerID, &sh.Name, &sh.LogoURL, &sh.Description, &sh.Contacts, &sh.Status, &sh.CreatedAt, &sh.Phone, &sh.Email, &sh.LegalForm, &sh.LegalName, &sh.TaxID, &sh.Address, &sh.BankAccount); err != nil {
+	if err := s.Scan(&sh.ID, &sh.OwnerID, &sh.Name, &sh.LogoURL, &sh.Description, &sh.Contacts, &sh.Status, &sh.CreatedAt, &sh.Phone, &sh.Email, &sh.LegalForm, &sh.LegalName, &sh.TaxID, &sh.Address, &sh.BankAccount, &sh.HeroImageURL, &sh.FooterImageURL); err != nil {
 		return nil, err
 	}
 	return &sh, nil
@@ -96,17 +98,19 @@ func NewHandler(pool *pgxpool.Pool) *Handler { return &Handler{pool: pool} }
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	claims := auth.FromContext(r.Context())
 	var in struct {
-		Phone       string `json:"phone"`
-		Email       string `json:"email"`
-		LegalForm   string `json:"legal_form"`
-		LegalName   string `json:"legal_name"`
-		TaxID       string `json:"tax_id"`
-		Address     string `json:"address"`
-		BankAccount string `json:"bank_account"`
-		Name        string `json:"name"`
-		LogoURL     string `json:"logo_url"`
-		Description string `json:"description"`
-		Contacts    string `json:"contacts"`
+		Phone          string `json:"phone"`
+		Email          string `json:"email"`
+		LegalForm      string `json:"legal_form"`
+		LegalName      string `json:"legal_name"`
+		TaxID          string `json:"tax_id"`
+		Address        string `json:"address"`
+		BankAccount    string `json:"bank_account"`
+		Name           string `json:"name"`
+		LogoURL        string `json:"logo_url"`
+		HeroImageURL   string `json:"hero_image_url"`
+		FooterImageURL string `json:"footer_image_url"`
+		Description    string `json:"description"`
+		Contacts       string `json:"contacts"`
 	}
 	if !httpx.Decode(w, r, &in) {
 		return
@@ -117,9 +121,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sh, err := Scan(h.pool.QueryRow(r.Context(),
-		`INSERT INTO shops (owner_id, name, logo_url, description, contacts, phone, email, legal_form, legal_name, tax_id, address, bank_account)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING `+Cols,
-		claims.UserID, in.Name, in.LogoURL, in.Description, in.Contacts, in.Phone, in.Email, in.LegalForm, in.LegalName, in.TaxID, in.Address, in.BankAccount))
+		`INSERT INTO shops (owner_id, name, logo_url, description, contacts, phone, email, legal_form, legal_name, tax_id, address, bank_account, hero_image_url, footer_image_url)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING `+Cols,
+		claims.UserID, in.Name, in.LogoURL, in.Description, in.Contacts, in.Phone, in.Email, in.LegalForm, in.LegalName, in.TaxID, in.Address, in.BankAccount, in.HeroImageURL, in.FooterImageURL))
 	if httpx.PgCode(err) == "23505" {
 		httpx.Error(w, http.StatusConflict, "shop already exists")
 		return
@@ -160,17 +164,19 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Phone       *string `json:"phone"`
-		Email       *string `json:"email"`
-		LegalForm   *string `json:"legal_form"`
-		LegalName   *string `json:"legal_name"`
-		TaxID       *string `json:"tax_id"`
-		Address     *string `json:"address"`
-		BankAccount *string `json:"bank_account"`
-		Name        *string `json:"name"`
-		LogoURL     *string `json:"logo_url"`
-		Description *string `json:"description"`
-		Contacts    *string `json:"contacts"`
+		Phone          *string `json:"phone"`
+		Email          *string `json:"email"`
+		LegalForm      *string `json:"legal_form"`
+		LegalName      *string `json:"legal_name"`
+		TaxID          *string `json:"tax_id"`
+		Address        *string `json:"address"`
+		BankAccount    *string `json:"bank_account"`
+		Name           *string `json:"name"`
+		LogoURL        *string `json:"logo_url"`
+		HeroImageURL   *string `json:"hero_image_url"`
+		FooterImageURL *string `json:"footer_image_url"`
+		Description    *string `json:"description"`
+		Contacts       *string `json:"contacts"`
 	}
 	if !httpx.Decode(w, r, &in) {
 		return
@@ -195,9 +201,11 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		   legal_name = COALESCE($9, legal_name),
 		   tax_id = COALESCE($10, tax_id),
 		   address = COALESCE($11, address),
-		   bank_account = COALESCE($12, bank_account)
+		   bank_account = COALESCE($12, bank_account),
+		   hero_image_url = COALESCE($13, hero_image_url),
+		   footer_image_url = COALESCE($14, footer_image_url)
 		 WHERE id = $1 RETURNING `+Cols,
-		shopID, in.Name, in.LogoURL, in.Description, in.Contacts, in.Phone, in.Email, in.LegalForm, in.LegalName, in.TaxID, in.Address, in.BankAccount))
+		shopID, in.Name, in.LogoURL, in.Description, in.Contacts, in.Phone, in.Email, in.LegalForm, in.LegalName, in.TaxID, in.Address, in.BankAccount, in.HeroImageURL, in.FooterImageURL))
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, http.StatusConflict, "create a shop first")
 		return
@@ -249,6 +257,7 @@ func (h *Handler) Public(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{
 		"id": sh.ID, "name": sh.Name, "logo_url": sh.LogoURL,
+		"hero_image_url": sh.HeroImageURL, "footer_image_url": sh.FooterImageURL,
 		"description": sh.Description, "contacts": sh.Contacts,
 		"phone": sh.Phone, "email": sh.Email, "address": sh.Address, "status": sh.Status,
 	})

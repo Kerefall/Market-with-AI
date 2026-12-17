@@ -1,4 +1,5 @@
 "use client";
+import { SelectField } from "@/components/ui/select";
 
 import Link from "next/link";
 import { useState } from "react";
@@ -51,7 +52,11 @@ export function ProductList() {
       await toggleProductVisibility(product);
       setError("");
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Не удалось сохранить изменения.");
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Не удалось сохранить изменения.",
+      );
     }
   }
 
@@ -84,7 +89,7 @@ export function ProductList() {
               onChange={(event) => setSearch(event.target.value)}
               aria-label="Поиск товаров"
             />
-            <select
+            <SelectField
               className="seller-select"
               value={status}
               onChange={(event) => setStatus(event.target.value)}
@@ -96,7 +101,7 @@ export function ProductList() {
                   {label}
                 </option>
               ))}
-            </select>
+            </SelectField>
           </div>
         }
       >
@@ -152,7 +157,9 @@ export function ProductList() {
                             : "gray"
                       }
                     >
-                      {product.status === "published" && product.isHidden ? "Скрыт" : statuses[product.status]}
+                      {product.status === "published" && product.isHidden
+                        ? "Скрыт"
+                        : statuses[product.status]}
                     </Badge>
                   </td>
                   <td>
@@ -173,14 +180,22 @@ export function ProductList() {
                       <DropdownMenu.Item
                         className="seller-menu-item"
                         disabled={product.status === "pending"}
-                        onSelect={() => { void change(product); }}
+                        onSelect={() => {
+                          void change(product);
+                        }}
                       >
                         {product.status === "published" ? (
                           <EyeOff size={14} />
                         ) : (
                           <Eye size={14} />
                         )}
-                        {product.status === "published" ? (product.isHidden ? "Показать на витрине" : "Скрыть с витрины") : product.status === "pending" ? "Ожидает модерации" : "Отправить на модерацию"}
+                        {product.status === "published"
+                          ? product.isHidden
+                            ? "Показать на витрине"
+                            : "Скрыть с витрины"
+                          : product.status === "pending"
+                            ? "Ожидает модерации"
+                            : "Отправить на модерацию"}
                       </DropdownMenu.Item>
                       <DropdownMenu.Item
                         className="seller-menu-item text-red-600"
@@ -228,7 +243,11 @@ export function ProductList() {
                 setRemoving(undefined);
                 setError("");
               } catch (error) {
-                setError(error instanceof Error ? error.message : "Не удалось удалить товар.");
+                setError(
+                  error instanceof Error
+                    ? error.message
+                    : "Не удалось удалить товар.",
+                );
               }
             }}
           >

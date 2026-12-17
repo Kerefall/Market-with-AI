@@ -176,6 +176,17 @@ export function AuthForm({
                 </p>
               )}
             </div>
+            {!registering && (
+              <Link
+                className="auth-forgot"
+                href={
+                  "/forgot-password?" +
+                  new URLSearchParams({ audience, ...(shop ? { shop } : {}) })
+                }
+              >
+                Забыли пароль?
+              </Link>
+            )}
             {error && (
               <p role="alert" className="auth-error">
                 {error}
