@@ -55,6 +55,7 @@ export function ProductForm({ product }: { product?: Product }) {
   const [details, setDetails] = useState(product?.details ?? "");
   const [tags, setTags] = useState(product?.tags ?? "");
   const [basePrice, setBasePrice] = useState(String(product?.price ?? ""));
+  const [cost, setCost] = useState(String(product?.cost ?? ""));
   const [baseStock, setBaseStock] = useState(String(product?.stock ?? 0));
   const [sku, setSku] = useState(product?.sku ?? "");
   const [legacyVariants, setLegacyVariants] = useState(product?.variants ?? "");
@@ -376,6 +377,7 @@ export function ProductForm({ product }: { product?: Product }) {
         ),
         variantRows: variants,
         price,
+        cost: cost.trim() ? Number(cost) : undefined,
         stock,
         status,
       }, initial);
@@ -841,6 +843,24 @@ export function ProductForm({ product }: { product?: Product }) {
                     </label>
                   </div>
                 )}
+                <div className="seller-fields mt-4">
+                  <label className="seller-field">
+                    Себестоимость, ₽
+                    <Input
+                      name="cost"
+                      type="number"
+                      min={0}
+                      max={100000000}
+                      step="0.01"
+                      value={cost}
+                      onChange={(event) => setCost(event.target.value)}
+                      placeholder="Необязательно"
+                    />
+                    <small className="seller-muted font-normal">
+                      Видна только вам. Нужна, чтобы считать прибыль.
+                    </small>
+                  </label>
+                </div>
                 {variants.length > 0 && (
                   <>
                     <input type="hidden" name="sku" value={sku} />

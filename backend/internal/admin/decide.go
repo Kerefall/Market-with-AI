@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -146,6 +147,11 @@ func decideShop(ctx context.Context, tx pgx.Tx, id, moderator int64, in decision
 		id, moderator, record, in.Reason); err != nil {
 		return err
 	}
+	title := map[string]string{"approved": "Магазин «%s» одобрен", "rejected": "Магазин «%s» не прошёл проверку",
+		"blocked": "Магазин «%s» заблокирован", "changes_rejected": "Изменения магазина «%s» отклонены"}[record]
+	if err = notify.Push(ctx, tx, id, "moderation", fmt.Sprintf(title, name), in.Reason, "/seller"); err != nil {
+		return err
+	}
 	subject, body := notify.ShopModerated(name, record, in.Reason)
 	return notify.Enqueue(ctx, tx, email, subject, body)
 }
@@ -158,9 +164,10 @@ func (h *Handler) ModerateProduct(w http.ResponseWriter, r *http.Request) {
 func decideProduct(ctx context.Context, tx pgx.Tx, id, moderator int64, in decisionInput) error {
 	var status, name, email string
 	var version int
-	err := tx.QueryRow(ctx, `SELECT p.status, p.name, p.content_version, u.email
+	var shopID int64
+	err := tx.QueryRow(ctx, `SELECT p.status, p.name, p.content_version, u.email, p.shop_id
 		FROM products p JOIN shops s ON s.id = p.shop_id JOIN users u ON u.id = s.owner_id
-		WHERE p.id = $1 AND p.deleted_at IS NULL FOR UPDATE OF p`, id).Scan(&status, &name, &version, &email)
+		WHERE p.id = $1 AND p.deleted_at IS NULL FOR UPDATE OF p`, id).Scan(&status, &name, &version, &email, &shopID)
 	if err != nil {
 		return noRows(err)
 	}
@@ -177,11 +184,20 @@ func decideProduct(ctx context.Context, tx pgx.Tx, id, moderator int64, in decis
 		id, moderator, in.Decision, in.Reason); err != nil {
 		return err
 	}
-	if in.Decision != "rejected" {
-		return nil
+	if err = pushDecision(ctx, tx, shopID, "Товар «"+name+"» ", "опубликован", "отклонён", in, "/seller/products"); err != nil || in.Decision != "rejected" {
+		return err
 	}
 	subject, body := notify.ContentRejected("Товар", name, in.Reason, "/seller/products")
 	return notify.Enqueue(ctx, tx, email, subject, body)
+}
+
+// pushDecision сообщает продавцу в кабинет об одобрении или отказе.
+func pushDecision(ctx context.Context, tx pgx.Tx, shopID int64, what, yes, no string, in decisionInput, link string) error {
+	title, reason := what+yes, ""
+	if in.Decision == "rejected" {
+		title, reason = what+no, in.Reason
+	}
+	return notify.Push(ctx, tx, shopID, "moderation", title, reason, link)
 }
 
 // ModerateReview: PATCH /api/admin/reviews/{id} {"status":"published|rejected","reason":"...","version":1}
@@ -210,9 +226,10 @@ func (h *Handler) ModerateCollection(w http.ResponseWriter, r *http.Request) {
 	h.decide(w, r, []string{"published", "rejected"}, func(ctx context.Context, tx pgx.Tx, id, moderator int64, in decisionInput) error {
 		var version int
 		var name, email string
-		if err := tx.QueryRow(ctx, `SELECT c.content_version, c.name, u.email FROM shop_collections c
+		var shopID int64
+		if err := tx.QueryRow(ctx, `SELECT c.content_version, c.name, u.email, c.shop_id FROM shop_collections c
 			JOIN shops s ON s.id = c.shop_id JOIN users u ON u.id = s.owner_id WHERE c.id = $1 FOR UPDATE OF c`, id).
-			Scan(&version, &name, &email); err != nil {
+			Scan(&version, &name, &email, &shopID); err != nil {
 			return noRows(err)
 		}
 		if in.Version != nil && *in.Version != version {
@@ -225,8 +242,8 @@ func (h *Handler) ModerateCollection(w http.ResponseWriter, r *http.Request) {
 			id, moderator, in.Decision, in.Reason); err != nil {
 			return err
 		}
-		if in.Decision != "rejected" {
-			return nil
+		if err := pushDecision(ctx, tx, shopID, "Подборка «"+name+"» ", "опубликована", "отклонена", in, "/seller/promotions"); err != nil || in.Decision != "rejected" {
+			return err
 		}
 		subject, body := notify.ContentRejected("Подборка", name, in.Reason, "/seller/promotions")
 		return notify.Enqueue(ctx, tx, email, subject, body)

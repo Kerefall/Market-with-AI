@@ -10,7 +10,7 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { api } from "@/lib/api";
+import { api, apiStream } from "@/lib/api";
 import { useMarket } from "@/lib/market-store";
 import { PageHeader, Panel } from "./seller-ui";
 type Conversation = { id: number; title: string; updated_at: string };
@@ -78,14 +78,20 @@ function ChatView({ compact }: { compact: boolean }) {
     setText("");
     setMessages([...previous, { role: "user", content: message }]);
     try {
-      const reply = await api<{
+      let written = "";
+      const reply = await apiStream<{
         conversation_id: number;
         content: string;
         provider: string;
-      }>("/ai/chat", {
-        method: "POST",
-        body: JSON.stringify({ conversation_id: selected, message }),
+      }>("/ai/chat", { conversation_id: selected, message }, (part) => {
+        written += part;
+        setMessages([
+          ...previous,
+          { role: "user", content: message },
+          { role: "assistant", content: written },
+        ]);
       });
+      // Итоговый текст заменяет набранный: при сбое модели посередине это будет сводка магазина.
       setSelected(reply.conversation_id);
       setMessages([
         ...previous,
@@ -133,7 +139,7 @@ function ChatView({ compact }: { compact: boolean }) {
     >
       <div className="seller-chat-header">
         <h2 className="font-semibold">ИИ-помощник Люся</h2>
-        {provider === "mock" && (
+        {["mock", "fallback"].includes(provider) && (
           <small className="seller-muted">Сводка по данным магазина</small>
         )}
       </div>
@@ -201,7 +207,7 @@ function ChatView({ compact }: { compact: boolean }) {
             )}
           </div>
         )}
-        {pending && (
+        {pending && messages.at(-1)?.role !== "assistant" && (
           <p role="status" className="seller-muted">
             Люся отвечает...
           </p>

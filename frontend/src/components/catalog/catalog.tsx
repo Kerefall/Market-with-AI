@@ -38,6 +38,7 @@ export function Catalog({ collectionId }: { collectionId?: string }) {
     : "/catalog";
   const [products, setProducts] = useState<Product[]>([]);
   const [total, setTotal] = useState(0);
+  const [corrected, setCorrected] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -87,7 +88,11 @@ export function Catalog({ collectionId }: { collectionId?: string }) {
         if (search.get(from) && !(collectionId && from === "category"))
           request.set(to, search.get(from)!);
       try {
-        const data = await api<{ items: ApiProduct[]; total: number }>(
+        const data = await api<{
+          items: ApiProduct[];
+          total: number;
+          corrected_query?: string;
+        }>(
           "/catalog/products?" + request,
           { signal: controller.signal },
         );
@@ -98,6 +103,7 @@ export function Catalog({ collectionId }: { collectionId?: string }) {
             ),
           );
           setTotal(data.total);
+          setCorrected(data.corrected_query ?? "");
         }
       } catch (error) {
         if (!controller.signal.aborted)
@@ -304,6 +310,12 @@ export function Catalog({ collectionId }: { collectionId?: string }) {
         ) : (
           <>
             <p className="shop-result-count" role="status">
+              {corrected && (
+                <>
+                  По запросу «{params.get("q")}» ничего нет. Показываем
+                  результаты для <strong>«{corrected}»</strong>.{" "}
+                </>
+              )}
               Найдено товаров: {total}
             </p>
             {products.length ? (

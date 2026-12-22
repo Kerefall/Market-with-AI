@@ -25,6 +25,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, retentionDays int) (map[string
 			AND (sent_at IS NOT NULL OR attempts >= $2)`, []any{retentionDays, notify.MaxAttempts}},
 		// Защита от двойного оформления нужна на минуты, пока клиент может повторить запрос.
 		{"счётчики попыток", "DELETE FROM rate_limits WHERE updated_at < now() - interval '1 day'", nil},
+		{"прочитанные уведомления", "DELETE FROM notifications WHERE read_at < now() - make_interval(days => $1)", []any{retentionDays}},
 		{"ключи повторного оформления", "DELETE FROM checkout_requests WHERE created_at < now() - make_interval(days => $1)", []any{retentionDays}},
 	}
 	deleted := map[string]int64{}

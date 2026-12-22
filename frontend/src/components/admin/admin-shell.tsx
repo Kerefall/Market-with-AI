@@ -8,6 +8,7 @@ import {
   MessageSquare,
   Users,
   Store,
+  ScrollText,
   Sparkles,
   LogOut,
   Menu,
@@ -21,6 +22,7 @@ const links = [
   { href: "reviews", label: "Отзывы", icon: MessageSquare },
   { href: "users", label: "Пользователи", icon: Users },
   { href: "shops", label: "Магазины", icon: Store },
+  { href: "journal", label: "Журнал", icon: ScrollText },
   { href: "assistant", label: "Настройка Люси", icon: Sparkles },
 ];
 export function AdminShell({ children }: { children: ReactNode }) {

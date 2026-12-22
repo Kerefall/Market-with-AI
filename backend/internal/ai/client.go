@@ -42,7 +42,17 @@ type httpClient struct {
 func (c *httpClient) Name() string { return c.model }
 
 func (c *httpClient) Complete(ctx context.Context, system, user string) (string, error) {
-	body, _ := json.Marshal(map[string]any{
+	resp, err := c.post(ctx, system, user, false)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	return readCompletion(resp.Body)
+}
+
+// post отправляет запрос и возвращает только успешный ответ; тело закрывает вызывающий.
+func (c *httpClient) post(ctx context.Context, system, user string, stream bool) (*http.Response, error) {
+	payload := map[string]any{
 		"model": c.model,
 		"messages": []map[string]string{
 			{"role": "system", "content": system},
@@ -50,10 +60,14 @@ func (c *httpClient) Complete(ctx context.Context, system, user string) (string,
 		},
 		// Невысокая температура: в карточке товара важнее точность фактов, чем разнообразие.
 		"temperature": 0.4,
-	})
+	}
+	if stream {
+		payload["stream"] = true
+	}
+	body, _ := json.Marshal(payload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if c.key != "" {
@@ -61,15 +75,20 @@ func (c *httpClient) Complete(ctx context.Context, system, user string) (string,
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("llm status %d: %s", resp.StatusCode, string(raw))
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return nil, fmt.Errorf("llm status %d: %s", resp.StatusCode, string(raw))
+	}
+	return resp, nil
+}
+
+func readCompletion(body io.Reader) (string, error) {
+	raw, err := io.ReadAll(io.LimitReader(body, 1<<20))
+	if err != nil {
+		return "", err
 	}
 	var out struct {
 		Choices []struct {

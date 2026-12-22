@@ -99,6 +99,9 @@ async function proxy(
   }
   const contentType = request.headers.get("content-type");
   if (contentType) headers.set("content-type", contentType);
+  // Просьба отвечать по частям (чат Люси).
+  if (request.headers.get("accept") === "text/event-stream")
+    headers.set("accept", "text/event-stream");
   const shop = request.headers.get("x-shop-id");
   if (shop && /^\d+$/.test(shop)) headers.set("x-shop-id", shop);
   const token = request.cookies.get(cookieName)?.value;
@@ -137,8 +140,15 @@ async function proxy(
       response.cookies.set(cookieName, data.token, cookieOptions);
       return response;
     }
+    const streamed = upstream.headers
+      .get("content-type")
+      ?.startsWith("text/event-stream");
     const response = new NextResponse(
-      upstream.status === 204 ? null : await upstream.arrayBuffer(),
+      upstream.status === 204
+        ? null
+        : streamed
+          ? upstream.body
+          : await upstream.arrayBuffer(),
       { status: upstream.status },
     );
     response.headers.set(

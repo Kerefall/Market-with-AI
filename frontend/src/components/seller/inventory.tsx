@@ -6,6 +6,7 @@ import { DropdownMenu } from "radix-ui";
 import { Minus, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useStockForecast } from "@/lib/use-stock-forecast";
 import { adjustStock, productSku, useMarket } from "@/lib/market-store";
 import { formatDate } from "@/lib/seller-types";
 import {
@@ -26,8 +27,20 @@ const movementLabels = {
   adjustment: "Корректировка",
 };
 
+// Прогноз по продажам за последние 30 дней.
+function DaysLeft({ stock, days }: { stock: number; days?: number | null }) {
+  if (!stock || days == null) return <span className="seller-muted">−</span>;
+  if (days > 365) return "больше года";
+  return (
+    <span className={days <= 14 ? "font-medium text-destructive" : undefined}>
+      {days < 1 ? "меньше дня" : "≈ " + days + " дн."}
+    </span>
+  );
+}
+
 export function Inventory() {
   const { products, movements } = useMarket();
+  const forecast = useStockForecast();
   const [search, setSearch] = useState("");
   const [stockFilter, setStockFilter] = useState("");
   const [movementFilter, setMovementFilter] = useState("");
@@ -142,6 +155,7 @@ export function Inventory() {
                   <th scope="col">Товар</th>
                   <th scope="col">Артикул</th>
                   <th scope="col">Остаток, шт.</th>
+                  <th scope="col">Хватит на</th>
                   <th scope="col">
                     <span className="sr-only">Действия</span>
                   </th>
@@ -158,6 +172,12 @@ export function Inventory() {
                     </td>
                     <td>{productSku(product)}</td>
                     <td>{product.stock}</td>
+                    <td>
+                      <DaysLeft
+                        stock={product.stock}
+                        days={forecast.get(product.id)}
+                      />
+                    </td>
                     <td>
                       <RowMenu label={"Остатки товара «" + product.name + "»"}>
                         <DropdownMenu.Item

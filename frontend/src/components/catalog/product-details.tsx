@@ -3,19 +3,53 @@
 import Link from "next/link";
 import { ChevronRight, Store } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { formatPrice, useMarket } from "@/lib/market-store";
+import { api } from "@/lib/api";
+import {
+  formatPrice,
+  productFromApi,
+  useMarket,
+  type ApiProduct,
+} from "@/lib/market-store";
 import { variantProduct, storeLink, useShopping } from "@/lib/shopping";
 import { ProductReviews } from "./product-reviews";
 import { ReportButton } from "./report-button";
 import { ProductPhoto } from "./product-photo";
 import { EmptyState, ProductCard, Quantity } from "./storefront-ui";
 
+// Подсказки дополнительные: если они не загрузились, страница работает без них.
+function useSuggested(id: string) {
+  const { categoryOptions } = useMarket();
+  const [result, setResult] = useState<{
+    id: string;
+    basis: string;
+    items: ApiProduct[];
+  }>();
+  useEffect(() => {
+    const controller = new AbortController();
+    api<{ basis: string; items: ApiProduct[] }>(
+      "/catalog/products/" + id + "/related",
+      { signal: controller.signal },
+    )
+      .then((data) => {
+        if (!controller.signal.aborted) setResult({ id, ...data });
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [id]);
+  if (result?.id !== id) return undefined;
+  return {
+    basis: result.basis,
+    items: result.items.map((item) => productFromApi(item, categoryOptions)),
+  };
+}
+
 export function ProductDetails({ id }: { id: string }) {
   const { products, profile, categoryOptions, ready } = useMarket();
   const { add, lines } = useShopping();
   const router = useRouter();
+  const suggested = useSuggested(id);
   const [photo, setPhoto] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [descriptionOpen, setDescriptionOpen] = useState(false);
@@ -50,8 +84,14 @@ export function ProductDetails({ id }: { id: string }) {
   const attributes = (product.attributes ?? []).filter(
     (item) => item.name && item.value,
   );
+  const suggestedIds = suggested?.items.map((item) => item.id) ?? [];
   const related = products
-    .filter((item) => item.id !== id && item.category === product.category)
+    .filter(
+      (item) =>
+        item.id !== id &&
+        item.category === product.category &&
+        !suggestedIds.includes(item.id),
+    )
     .slice(0, 5);
   const inCart =
     lines.find(
@@ -226,6 +266,20 @@ export function ProductDetails({ id }: { id: string }) {
         </aside>
       </div>
       <ProductReviews id={id} />
+      {suggested && suggested.items.length > 0 && (
+        <section className="shop-related">
+          <h2 className="shop-section-title">
+            {suggested.basis === "together"
+              ? "С этим товаром покупают"
+              : "Популярное в магазине"}
+          </h2>
+          <div className="shop-product-rail">
+            {suggested.items.map((item) => (
+              <ProductCard key={item.id} product={item} />
+            ))}
+          </div>
+        </section>
+      )}
       {related.length > 0 && (
         <section className="shop-related">
           <h2 className="shop-section-title">Из этой категории</h2>
