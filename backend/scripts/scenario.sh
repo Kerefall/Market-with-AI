@@ -46,6 +46,7 @@ cleanup() { call 200 PATCH "/api/admin/shops/$SHOP/status" "$A" '{"status":"bloc
 trap cleanup EXIT
 call 200 POST "/api/admin/shops/$SHOP/moderate" "$A" '{"decision":"approved"}' >/dev/null
 call 200 POST "/api/admin/products/$P/moderate" "$A" '{"decision":"published"}' >/dev/null
+check "помощник находит товар" "$(call 200 POST /api/catalog/assistant "" "{\"shop_id\":$SHOP,\"messages\":[{\"role\":\"user\",\"text\":\"Покажи /catalog/$P\"}]}" | jq -r '.products[0].id')" "$P"
 check "карточка открыта покупателю" "$(call 200 GET "/api/catalog/products/$P" | jq -r .price)" 1000
 
 echo "3. Каталог: поиск, фильтры, сортировка"

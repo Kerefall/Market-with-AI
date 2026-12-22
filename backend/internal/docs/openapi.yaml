@@ -1132,6 +1132,56 @@ paths:
                   count: { type: integer }
                   provider: { type: string }
         "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/catalog/assistant:
+    post:
+      tags: [Catalog]
+      summary: Помощник покупателя Люся
+      description: |
+        Без авторизации, диалог на сервере не хранится: клиент передаёт историю сам, последнее сообщение — от покупателя.
+        Товары и цены берутся из каталога. При provider = catalog ответ собран поиском, без модели
+        (модель не подключена, недоступна, превышен общий лимит или она назвала цену, которой нет в каталоге).
+        Лимит — 15 в минуту с IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messages]
+              properties:
+                shop_id: { type: integer, description: "Магазин витрины; 0 или нет поля — все магазины" }
+                messages:
+                  type: array
+                  maxItems: 40
+                  items:
+                    type: object
+                    required: [role, text]
+                    properties:
+                      role: { type: string, enum: [user, assistant] }
+                      text: { type: string, maxLength: 2000 }
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  text: { type: string }
+                  provider: { type: string }
+                  products:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        name: { type: string }
+                        price: { type: number }
+                        original_price: { type: number }
+                        stock: { type: integer }
+                        photo: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
   /api/catalog/events:
     post:
       tags: [Catalog]

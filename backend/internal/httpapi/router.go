@@ -57,6 +57,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 	reviewsByIP := limit(10, time.Minute, ipKey)
 	// Выжимка отзывов обычно берётся из кеша, но промах кеша вызывает ИИ, поэтому лимит тоже нужен.
 	summaryByIP := limit(60, time.Minute, ipKey)
+	assistantByIP := limit(15, time.Minute, ipKey)
 	// Восстановление пароля: не больше 3 писем в час на один адрес, чтобы им нельзя было заспамить ящик.
 	forgotByIP := limit(10, time.Hour, ipKey)
 	forgotByEmail := limit(3, time.Hour, loginEmailKey)
@@ -119,6 +120,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 		r.Get("/catalog/products", catalogH.PublicList)
 		r.Get("/catalog/products/{id}", catalogH.PublicGet)
 		r.Get("/catalog/categories", catalogH.Categories)
+		r.With(assistantByIP).Post("/catalog/assistant", aiH.BuyerChat)
 		r.With(eventsByIP).Post("/catalog/events", analyticsH.Event)
 		r.Get("/catalog/shops/{id}", shopH.Public)
 		r.Get("/catalog/shops/{id}/collections", promotionH.PublicCollections)

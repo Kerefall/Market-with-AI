@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
 import { Dialog, Tooltip } from "radix-ui";
 import {
   ArrowUp,
@@ -11,8 +12,22 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { api } from "@/lib/api";
+import { formatPrice } from "@/lib/market-store";
 
-type Message = { id: number; role: "user" | "assistant"; text: string };
+type AssistantProduct = {
+  id: number;
+  name: string;
+  price: number;
+  original_price?: number;
+  photo: string;
+};
+type Message = {
+  id: number;
+  role: "user" | "assistant";
+  text: string;
+  products?: AssistantProduct[];
+};
 const starters = [
   { title: "Что умеет Люся", prompt: "Что ты умеешь?", icon: Sparkles },
   { title: "Подбери подарок", prompt: "Помоги подобрать подарок", icon: Gift },
@@ -23,67 +38,82 @@ const starters = [
   },
 ];
 
-// Временные ответы для демонстрации интерфейса покупателя, без обращения к API продавца.
-function mockReply(text: string, previous?: string) {
-  const query = text.toLocaleLowerCase("ru-RU");
-  if (/умеешь|умеет|помочь|возможности/.test(query))
-    return "Помогу сориентироваться в магазине, подобрать подарок и сравнить товары по характеристикам. Расскажите, что ищете и на какую сумму рассчитываете, и начнём вместе.";
-  if (/подар/.test(query))
-    return "Давайте подберём что-нибудь приятное! Для кого выбираете подарок, по какому поводу и какой бюджет? Можно также рассказать об увлечениях человека.";
-  if (/сравн/.test(query))
-    return "Напишите названия или отправьте ссылки на два товара из магазина. И расскажите, что для вас важнее: цена, материал, размер или другие характеристики.";
-  if (previous && /подар/.test(previous.toLocaleLowerCase("ru-RU")))
-    return "Спасибо, теперь понятнее! Что человеку ближе: уютные вещи для дома, товары для сада или практичные подарки? Так будет легче сузить выбор.";
-  if (/спасибо|благодар/.test(query))
-    return "Пожалуйста! Если захотите уточнить детали или посмотреть другие варианты, я рядом.";
-  return "Расскажите чуть подробнее, что вы ищете: для кого покупка, какой бюджет и что особенно важно. Можно прислать название или ссылку на товар, чтобы обсудить его характеристики.";
-}
+// Сервер хранит не диалог, а только каталог: историю передаём с каждым запросом.
+const historyLimit = 12;
 
-export function BuyerAssistant() {
+export function BuyerAssistant({
+  shopId,
+  ready,
+}: {
+  shopId?: string;
+  ready: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [text, setText] = useState("");
   const [pending, setPending] = useState(false);
   const nextId = useRef(0);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [error, setError] = useState("");
+  const request = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
+  useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
     if (open && messages.length)
       end.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [open, messages, pending]);
+  }, [open, messages, pending, error]);
 
+  async function ask(history: Message[]) {
+    const controller = new AbortController();
+    request.current = controller;
+    setError("");
+    setPending(true);
+    try {
+      const reply = await api<{ text: string; products: AssistantProduct[] }>(
+        "/catalog/assistant",
+        {
+          method: "POST",
+          signal: controller.signal,
+          body: JSON.stringify({
+            shop_id: Number(shopId) || 0,
+            messages: history
+              .slice(-historyLimit)
+              .map(({ role, text }) => ({ role, text })),
+          }),
+        },
+      );
+      if (controller.signal.aborted) return;
+      setMessages([
+        ...history,
+        {
+          id: nextId.current++,
+          role: "assistant",
+          text: reply.text,
+          products: reply.products,
+        },
+      ]);
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : "Не удалось получить ответ. Попробуйте ещё раз.",
+      );
+    } finally {
+      if (!controller.signal.aborted) setPending(false);
+    }
+  }
   function send(value: string) {
     const message = value.trim();
     if (!message || pending) return;
-    const previous = messages.findLast((item) => item.role === "user")?.text;
-    const userId = nextId.current++;
-    setMessages((current) => [
-      ...current,
-      { id: userId, role: "user", text: message },
-    ]);
+    const history: Message[] = [
+      ...messages,
+      { id: nextId.current++, role: "user", text: message },
+    ];
+    setMessages(history);
     setText("");
-    setPending(true);
-    timer.current = setTimeout(() => {
-      const assistantId = nextId.current++;
-      setMessages((current) => [
-        ...current,
-        {
-          id: assistantId,
-          role: "assistant",
-          text: mockReply(message, previous),
-        },
-      ]);
-      setPending(false);
-      timer.current = null;
-    }, 650);
+    void ask(history);
     input.current?.focus();
   }
   function submit(event: FormEvent) {
@@ -91,8 +121,8 @@ export function BuyerAssistant() {
     send(text);
   }
   function reset() {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = null;
+    request.current?.abort();
+    setError("");
     setMessages([]);
     setText("");
     setPending(false);
@@ -105,6 +135,7 @@ export function BuyerAssistant() {
         <button
           type="button"
           className="shop-lucy-trigger"
+          disabled={!ready}
           aria-label="ИИ-помощник Люся"
         >
           <Sparkles aria-hidden="true" />
@@ -203,6 +234,41 @@ export function BuyerAssistant() {
                     {message.role === "user" ? "Вы" : "Люся"}
                   </span>
                   <p>{message.text}</p>
+                  {!!message.products?.length && (
+                    <ul className="shop-lucy-products">
+                      {message.products.map((product) => (
+                        <li key={product.id}>
+                          <Link
+                            href={"/catalog/" + product.id}
+                            onClick={() => setOpen(false)}
+                          >
+                            {product.photo ? (
+                              <Image
+                                src={product.photo}
+                                alt=""
+                                width={56}
+                                height={56}
+                                unoptimized
+                              />
+                            ) : (
+                              <span className="shop-lucy-no-photo" />
+                            )}
+                            <span>
+                              <span>{product.name}</span>
+                              <strong>
+                                {formatPrice(product.price)}
+                                {!!product.original_price && (
+                                  <del>
+                                    {formatPrice(product.original_price)}
+                                  </del>
+                                )}
+                              </strong>
+                            </span>
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </article>
               ))}
               {pending && (
@@ -214,6 +280,14 @@ export function BuyerAssistant() {
                   <span />
                   <span />
                   <span />
+                </div>
+              )}
+              {error && (
+                <div role="alert" className="shop-lucy-error">
+                  <p>{error}</p>
+                  <button type="button" onClick={() => void ask(messages)}>
+                    Повторить
+                  </button>
                 </div>
               )}
               <div ref={end} />
