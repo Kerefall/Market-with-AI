@@ -57,6 +57,30 @@
   font-weight: 700;
   letter-spacing: -1px;
 }
+.auth-roles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-bottom: 20px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #f5f5f5;
+}
+.auth-roles a {
+  padding: 6px 10px;
+  border-radius: 7px;
+  color: #525252;
+  text-align: center;
+  font-weight: 500;
+}
+.auth-roles a[aria-current] {
+  background: #fff;
+  color: var(--primary);
+  box-shadow: 0 1px 2px #0000001f;
+}
+.auth-roles a:focus-visible {
+  outline: 2px solid var(--primary);
+}
 .auth-card form {
   display: grid;
   gap: 16px;

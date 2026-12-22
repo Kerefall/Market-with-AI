@@ -65,9 +65,7 @@ export function AuthForm({
             target.startsWith("/seller") ||
             target.startsWith("/admin"))
           ? target
-          : buyer
-            ? "/catalog/profile" + shopSuffix
-            : result.user.role === "admin"
+          : result.user.role === "admin"
               ? "/admin/moderation"
               : result.user.role === "buyer"
                 ? "/catalog/profile" + shopSuffix
@@ -102,6 +100,22 @@ export function AuthForm({
         </Link>
         <section className="auth-card">
           <h1 id="auth-title">{registering ? "Регистрация" : "Вход"}</h1>
+          <nav className="auth-roles" aria-label="Кто вы">
+            {[
+              { label: "Покупатель", active: buyer, path: "/buyer" },
+              { label: "Продавец", active: !buyer, path: "" },
+            ].map((role) => (
+              <Link
+                key={role.label}
+                href={
+                  role.path + (registering ? "/register" : "/login") + shopSuffix
+                }
+                aria-current={role.active ? "page" : undefined}
+              >
+                {role.label}
+              </Link>
+            ))}
+          </nav>
           <form onSubmit={submit} noValidate aria-labelledby="auth-title">
             <div className="auth-field">
               <Label htmlFor="email">Электронная почта</Label>
@@ -202,7 +216,7 @@ export function AuthForm({
               href={
                 base +
                 (registering ? "/login" : "/register") +
-                (buyer ? shopSuffix : "")
+                shopSuffix
               }
             >
               {registering ? "Войти" : "Зарегистрироваться"}
