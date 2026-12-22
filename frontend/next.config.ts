@@ -4,8 +4,19 @@ const nextConfig: NextConfig = {
   agentRules: false,
   devIndicators: false,
   poweredByHeader: false,
+  // Недавно открытая страница открывается повторно без обращения к серверу.
+  experimental: { staleTimes: { dynamic: 60 } },
   async headers() {
     return [
+      {
+        source: "/:folder(images|fonts)/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=86400, stale-while-revalidate=604800",
+          },
+        ],
+      },
       {
         source: "/:path*",
         headers: [

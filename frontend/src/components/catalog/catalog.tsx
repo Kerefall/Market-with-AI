@@ -7,6 +7,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { pageSize } from "@/lib/catalog-query";
+import { CardsSkeleton, StoreSkeleton } from "./store-skeleton";
 import { api } from "@/lib/api";
 import {
   productFromApi,
@@ -74,8 +76,8 @@ export function Catalog({ collectionId }: { collectionId?: string }) {
       const search = new URLSearchParams(query);
       const request = new URLSearchParams({
         shop_id: profile.id!,
-        limit: "20",
-        offset: String((page - 1) * 20),
+        limit: String(pageSize),
+        offset: String((page - 1) * pageSize),
         in_stock: search.get("stock") === "1" ? "available" : "all",
       });
       request.set("sort", sort === "newest" ? "new" : sort);
@@ -129,7 +131,7 @@ export function Catalog({ collectionId }: { collectionId?: string }) {
     retry,
     collectionId,
   ]);
-  if (!ready) return null;
+  if (!ready) return <StoreSkeleton />;
   if (!profile.id) return <EmptyState title="Магазин не найден" />;
   if (collectionId && collections.loading)
     return (
@@ -295,9 +297,12 @@ export function Catalog({ collectionId }: { collectionId?: string }) {
           </DropdownMenu.Root>
         </div>
         {loading ? (
-          <p role="status" className="shop-loading">
-            Загрузка товаров...
-          </p>
+          <div role="status">
+            <span className="sr-only">
+              Загрузка товаров...
+            </span>
+            <CardsSkeleton />
+          </div>
         ) : error ? (
           <div role="alert" className="shop-message">
             <p>{error}</p>

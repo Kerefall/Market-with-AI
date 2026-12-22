@@ -164,7 +164,7 @@ function ChatView({ compact }: { compact: boolean }) {
         ) : (
           <div className={"lucy-welcome" + (compact ? " is-compact" : "")}>
             <Image
-              src="/images/lucy-robot.png"
+              src="/images/lucy-robot.webp"
               alt="Робот Люся"
               width={1199}
               height={1312}

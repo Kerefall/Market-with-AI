@@ -5,6 +5,7 @@ import Image from "next/image";
 import { useEffect, useState } from "react";
 import { Check, Heart, ImageIcon, Minus, Plus, ShoppingBag } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { api } from "@/lib/api";
 import { formatPrice, type Product } from "@/lib/market-store";
 import { useFavorites } from "@/lib/favorites";
 import { useShopping } from "@/lib/shopping";
@@ -82,6 +83,13 @@ export function Quantity({
 export function ProductCard({ product }: { product: Product }) {
   const { add, lines, quantity, remove } = useShopping();
   const [added, setAdded] = useState(0);
+  // Карточку подгружаем, когда на неё навели мышь или палец: к нажатию она уже готова.
+  const [near, setNear] = useState(false);
+  function approach() {
+    if (near) return;
+    setNear(true);
+    void api("/catalog/products/" + product.id).catch(() => {});
+  }
   useEffect(() => {
     if (!added) return;
     const timer = window.setTimeout(() => setAdded(0), 2200);
@@ -97,7 +105,7 @@ export function ProductCard({ product }: { product: Product }) {
   }
   const { ids, toggle, pending } = useFavorites();
   return (
-    <article className="shop-product-card">
+    <article className="shop-product-card" onPointerEnter={approach} onFocus={approach}>
       <button
         type="button"
         className="shop-product-favorite"
@@ -117,6 +125,7 @@ export function ProductCard({ product }: { product: Product }) {
       </button>
       <Link
         href={"/catalog/" + product.id}
+        prefetch={near ? true : null}
         className="shop-product-image"
         aria-label={product.name}
       >
@@ -140,7 +149,7 @@ export function ProductCard({ product }: { product: Product }) {
               </small>
             ) : null}
           </strong>
-          <Link className="shop-product-name" href={"/catalog/" + product.id}>
+          <Link className="shop-product-name" prefetch={near ? true : null} href={"/catalog/" + product.id}>
             {product.name}
           </Link>
         </div>

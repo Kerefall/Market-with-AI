@@ -1,5 +1,6 @@
 "use client";
 
+import { firstPage } from "./catalog-query";
 import {
   createContext,
   useCallback,
@@ -318,6 +319,31 @@ export function MarketProvider({
     const next: MarketState = { ...empty };
     let userKnown = false;
     try {
+      // Запросы, которые друг от друга не зависят, отправляем сразу все.
+      const productId = productPath;
+      const publicShop = (id: string) => {
+        const shop = encodeURIComponent(id);
+        const all = {
+          shop: api<ApiShop>("/catalog/shops/" + shop, { signal }),
+          products: api<{ items: ApiProduct[] }>(firstPage(shop), { signal }),
+          categories: api<Category[]>("/catalog/categories?shop_id=" + shop, { signal }),
+        };
+        // Ошибку покажет тот, кто дождётся ответа.
+        for (const item of Object.values(all)) item.catch(() => {});
+        return all;
+      };
+      const ahead =
+        scope === "catalog" && requestedShop ? publicShop(requestedShop) : null;
+      const productRequest =
+        scope === "catalog" && productId
+          ? api<ApiProduct>("/catalog/products/" + productId, { signal })
+          : null;
+      productRequest?.catch(() => {});
+      const shopsRequest =
+        scope === "seller" ? api<ApiShop[]>("/shops", { signal }) : null;
+      shopsRequest?.catch(() => {});
+      const categoriesRequest = api<Category[]>("/catalog/categories", { signal });
+      categoriesRequest.catch(() => {});
       const user = await api<User>("/me", { signal }).catch((error: unknown) => {
         if (error instanceof ApiError && error.status === 401) return null;
         throw error;
@@ -325,7 +351,7 @@ export function MarketProvider({
       next.user = user;
       userKnown = true;
       if (signal.aborted) return null;
-      const categories = await api<Category[]>("/catalog/categories", { signal });
+      const categories = await categoriesRequest;
       next.categories = categories.map((category) => category.name);
       next.categoryOptions = categories;
       next.ready = true;
@@ -333,7 +359,7 @@ export function MarketProvider({
         if (!user || user.role !== "seller") {
           return { state: next, controller };
         }
-        const shops = await api<ApiShop[]>("/shops", { signal });
+        const shops = await shopsRequest!;
         next.shops = shops.map(profileFromApi);
         let selected: string | null = null;
         try {
@@ -346,6 +372,13 @@ export function MarketProvider({
             else localStorage.removeItem("market-shop-id");
           } catch {}
         }
+        const lists = Promise.all([
+          allPages<ApiProduct>("/seller/products", signal),
+          allPages<ApiOrder>("/seller/orders", signal),
+          allPages<StockMovement>("/seller/stock-movements", signal),
+          api<Analytics>("/seller/analytics?days=7", { signal }),
+        ]);
+        lists.catch(() => {});
         let shop: ApiShop;
         try {
           shop = await api<ApiShop>("/shop", { signal });
@@ -357,12 +390,7 @@ export function MarketProvider({
         }
         next.profile = editableProfile(shop);
         next.hasShop = true;
-        const [products, orders, movements, analytics] = await Promise.all([
-          allPages<ApiProduct>("/seller/products", signal),
-          allPages<ApiOrder>("/seller/orders", signal),
-          allPages<StockMovement>("/seller/stock-movements", signal),
-          api<Analytics>("/seller/analytics?days=7", { signal }),
-        ]);
+        const [products, orders, movements, analytics] = await lists;
         next.products = products.map((product) =>
           productFromApi(product, categories),
         );
@@ -386,14 +414,8 @@ export function MarketProvider({
         next.analytics = analytics;
       } else {
         let shopId = requestedShop;
-        const productId = pathname.match(/^\/catalog\/(\d+)$/)?.[1];
-        if (productId) {
-          const product = await api<ApiProduct>(
-            "/catalog/products/" + productId,
-            { signal },
-          );
-          shopId = String(product.shop_id);
-        }
+        const openedProduct = await productRequest;
+        if (openedProduct) shopId = String(openedProduct.shop_id);
         let ownedShops: ApiShop[] = [];
         if (user?.role === "seller") {
           ownedShops = await api<ApiShop[]>("/shops", { signal });
@@ -414,7 +436,8 @@ export function MarketProvider({
         if (shopId) {
           // Владелец получает карточку своего магазина из авторизованного API, включая ожидание модерации.
           const owned = ownedShops.find((shop) => String(shop.id) === shopId);
-          const shop = owned ?? await api<ApiShop>("/catalog/shops/" + encodeURIComponent(shopId), { signal }).catch(async (error: unknown) => {
+          const data = ahead && shopId === requestedShop ? ahead : publicShop(shopId);
+          const shop = owned ?? await data.shop.catch(async (error: unknown) => {
             // На витрине вошёл покупатель, а магазин на проверке открыл из кабинета его владелец.
             if (!(error instanceof ApiError) || error.status !== 404) throw error;
             const mine = await api<ApiShop[]>("/shops", { signal, headers: { "x-market-side": "seller" } }).catch(() => []);
@@ -425,8 +448,8 @@ export function MarketProvider({
           next.profile = profileFromApi(shop);
           next.hasShop = true;
           const [products, visibleCategories] = await Promise.all([
-            api<{ items: ApiProduct[] }>("/catalog/products?limit=20&in_stock=all&shop_id=" + encodeURIComponent(shopId), { signal }),
-            api<Category[]>("/catalog/categories?shop_id=" + encodeURIComponent(shopId), { signal }),
+            data.products,
+            data.categories,
           ]);
           next.categoryOptions = visibleCategories;
           next.categories = visibleCategories.map((item) => item.name);
@@ -434,15 +457,10 @@ export function MarketProvider({
             productFromApi(product, categories),
           );
           if (
-            productId &&
+            openedProduct &&
             !next.products.some((product) => product.id === productId)
-          ) {
-            const product = await api<ApiProduct>(
-              "/catalog/products/" + productId,
-              { signal },
-            );
-            next.products.push(productFromApi(product, categories));
-          }
+          )
+            next.products.push(productFromApi(openedProduct, categories));
         }
       }
       return signal.aborted ? null : { state: next, controller };
@@ -456,7 +474,7 @@ export function MarketProvider({
           ? "" : error instanceof Error ? error.message : "Не удалось загрузить данные.",
       } };
     }
-  }, [scope, pathname, requestedShop]);
+  }, [scope, productPath, requestedShop]);
   const refresh = useCallback(() => {
     void load().then((result) => {
       if (!result || result.controller !== request.current || result.controller.signal.aborted) return;
