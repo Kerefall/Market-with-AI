@@ -6,6 +6,7 @@ package notify
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -32,7 +33,7 @@ type DB interface {
 func Enqueue(ctx context.Context, db DB, to, subject, body string) error {
 	addr, err := mail.ParseAddress(strings.TrimSpace(to))
 	if err != nil {
-		log.Printf("notify: пропуск письма %q: некорректный адрес %q", subject, to)
+		log.Printf("notify: пропуск письма %q: некорректный адрес", subject)
 		return nil
 	}
 	_, err = db.Exec(ctx, "INSERT INTO email_outbox (to_email, subject, body) VALUES ($1, $2, $3)",
@@ -50,6 +51,7 @@ func SellerEmail(ctx context.Context, db DB, shopID int64) (string, error) {
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 type Message struct {
+	ID                int64 // номер в очереди; 0 — без очереди
 	To, Subject, Body string
 }
 
@@ -58,9 +60,16 @@ type Mailer interface {
 }
 
 // LogMailer печатает письма в лог: режим разработки без SMTP.
-type LogMailer struct{}
+type LogMailer struct {
+	// HideBody: на боевом сервере логи видят посторонние, а в письмах бывают ссылки для смены пароля.
+	HideBody bool
+}
 
-func (LogMailer) Send(_ context.Context, m Message) error {
+func (l LogMailer) Send(_ context.Context, m Message) error {
+	if l.HideBody {
+		log.Printf("notify: почта не настроена, письмо %d «%s» не отправлено", m.ID, m.Subject)
+		return nil
+	}
 	log.Printf("notify: [письмо без SMTP] кому: %s | тема: %s\n%s", m.To, m.Subject, m.Body)
 	return nil
 }
@@ -79,6 +88,10 @@ func (s SMTPMailer) Send(ctx context.Context, m Message) error {
 	fmt.Fprintf(&msg, "To: %s\r\n", m.To)
 	fmt.Fprintf(&msg, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", oneLine(m.Subject)))
 	fmt.Fprintf(&msg, "Date: %s\r\n", time.Now().Format(time.RFC1123Z))
+	if m.ID > 0 {
+		// Одинаковый Message-ID при повторе позволяет почте получателя отбросить дубль.
+		fmt.Fprintf(&msg, "Message-ID: <outbox-%d@%s>\r\n", m.ID, from.Address[strings.LastIndex(from.Address, "@")+1:])
+	}
 	msg.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n")
 	enc := base64.StdEncoding.EncodeToString([]byte(m.Body))
 	for len(enc) > 76 {
@@ -91,17 +104,57 @@ func (s SMTPMailer) Send(ctx context.Context, m Message) error {
 	if s.User != "" {
 		auth = smtp.PlainAuth("", s.User, s.Password, s.Host)
 	}
-	done := make(chan error, 1)
-	// net/smtp не принимает context, поэтому ограничиваем время сами.
-	go func() {
-		done <- smtp.SendMail(net.JoinHostPort(s.Host, s.Port), auth, from.Address, []string{m.To}, msg.Bytes())
-	}()
-	select {
-	case err := <-done:
+	return s.deliver(ctx, auth, from.Address, m.To, msg.Bytes())
+}
+
+// deliver повторяет smtp.SendMail, но с ограничением по времени из ctx: зависший сервер не держит соединение.
+func (s SMTPMailer) deliver(ctx context.Context, auth smtp.Auth, from, to string, msg []byte) error {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(s.Host, s.Port))
+	if err != nil {
 		return err
-	case <-ctx.Done():
-		return ctx.Err()
 	}
+	defer conn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	c, err := smtp.NewClient(conn, s.Host)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if ok, _ := c.Extension("STARTTLS"); ok {
+		if err = c.StartTLS(&tls.Config{ServerName: s.Host, MinVersion: tls.VersionTLS12}); err != nil {
+			return err
+		}
+	}
+	if auth != nil {
+		if ok, _ := c.Extension("AUTH"); !ok {
+			return errors.New("smtp: сервер не поддерживает вход по паролю")
+		}
+		if err = c.Auth(auth); err != nil {
+			return err
+		}
+	}
+	if err = c.Mail(from); err != nil {
+		return err
+	}
+	if err = c.Rcpt(to); err != nil {
+		return err
+	}
+	w, err := c.Data()
+	if err != nil {
+		return err
+	}
+	if _, err = w.Write(msg); err != nil {
+		return err
+	}
+	if err = w.Close(); err != nil {
+		return err
+	}
+	// Письмо принято: ошибка прощания с сервером не должна вызывать повторную отправку.
+	_ = c.Quit()
+	return nil
 }
 
 // SendPending отправляет письма из очереди, по одному в транзакции, пока они есть.
@@ -140,6 +193,7 @@ func sendOne(ctx context.Context, pool *pgxpool.Pool, mailer Mailer) (bool, erro
 	if err != nil {
 		return false, err
 	}
+	m.ID = id
 	sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	sendErr := mailer.Send(sctx, m)
 	cancel()
@@ -147,17 +201,24 @@ func sendOne(ctx context.Context, pool *pgxpool.Pool, mailer Mailer) (bool, erro
 		// Пауза растёт: 1, 4, 9, 16... минут.
 		backoff := time.Duration((attempts+1)*(attempts+1)) * time.Minute
 		if _, err = tx.Exec(ctx, `UPDATE email_outbox SET attempts = attempts + 1, last_error = $2,
-			next_attempt_at = now() + make_interval(secs => $3) WHERE id = $1`, id, sendErr.Error(), backoff.Seconds()); err != nil {
+			next_attempt_at = now() + make_interval(secs => $3) WHERE id = $1`, id, dbText(sendErr.Error()), backoff.Seconds()); err != nil {
 			return false, err
 		}
-		log.Printf("notify: письмо %d (%s) не отправлено, попытка %d: %v", id, m.To, attempts+1, sendErr)
+		log.Printf("notify: письмо %d не отправлено, попытка %d: %v", id, attempts+1, sendErr)
 		// Не прерываем цикл: остальные письма могут уйти.
 		return true, tx.Commit(ctx)
 	}
-	if _, err = tx.Exec(ctx, "UPDATE email_outbox SET sent_at = now(), attempts = attempts + 1, last_error = '' WHERE id = $1", id); err != nil {
+	// Текст отправленного письма не храним: в нём адреса покупателей и ссылки для смены пароля.
+	if _, err = tx.Exec(ctx, "UPDATE email_outbox SET sent_at = now(), attempts = attempts + 1, last_error = '', body = '' WHERE id = $1", id); err != nil {
 		return false, err
 	}
 	return true, tx.Commit(ctx)
+}
+
+// dbText убирает из ответа почтового сервера байты, которые PostgreSQL не примет: иначе попытка
+// не запишется, и письмо навсегда останется первым в очереди.
+func dbText(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s, "?"), "\x00", "")
 }
 
 // Run раз в every отправляет накопившиеся письма, пока не отменён ctx.

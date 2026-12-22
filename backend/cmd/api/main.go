@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"log"
 	"net/http"
@@ -43,14 +44,19 @@ func main() {
 		log.Fatalf("migrate: %v", err)
 	}
 
-	if cfg.AdminPassword != "" {
-		if err := user.ReplaceDemoAdminPassword(ctx, pool, cfg.AdminPassword); err != nil {
+	adminPassword := cfg.AdminPassword
+	if adminPassword == "" && cfg.CronSecret != "" {
+		// Боевой режим без ADMIN_PASSWORD: известный всем пароль администратора заменяем случайным.
+		adminPassword = rand.Text()
+	}
+	if adminPassword != "" {
+		if err := user.ReplaceDemoAdminPassword(ctx, pool, adminPassword); err != nil {
 			log.Fatalf("ADMIN_PASSWORD: %v", err)
 		}
 	}
 
 	notify.SetAppURL(cfg.AppURL)
-	var mailer notify.Mailer = notify.LogMailer{}
+	var mailer notify.Mailer = notify.LogMailer{HideBody: cfg.CronSecret != ""}
 	if cfg.BrevoAPIKey != "" {
 		mailer = notify.BrevoMailer{APIKey: cfg.BrevoAPIKey, From: cfg.SMTPFrom}
 		log.Printf("notify: письма через API Brevo от %s", cfg.SMTPFrom)
@@ -98,7 +104,10 @@ func main() {
 		Addr:              ":" + cfg.Port,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       time.Minute,
+		WriteTimeout:      3 * time.Minute,
 		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
 	}
 
 	serverErr := make(chan error, 1)

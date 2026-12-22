@@ -29,9 +29,15 @@ import (
 	"shopai/internal/shop"
 )
 
-type Handler struct{ pool *pgxpool.Pool }
+type Handler struct {
+	pool           *pgxpool.Pool
+	requirePayment bool
+}
 
-func NewHandler(pool *pgxpool.Pool) *Handler { return &Handler{pool: pool} }
+func NewHandler(pool *pgxpool.Pool) *Handler { return &Handler{pool: pool, requirePayment: true} }
+
+// RequirePayment: без онлайн-оплаты заказ оплачивают при получении, и ждать оплату до сборки нельзя.
+func (h *Handler) RequirePayment(on bool) { h.requirePayment = on }
 
 type Item struct {
 	VariantID    string  `json:"variant_id"`
@@ -127,7 +133,7 @@ func (h *Handler) loadDetails(ctx context.Context, o *Order) error {
 }
 
 func newNumber() string {
-	b := make([]byte, 3)
+	b := make([]byte, 6)
 	_, _ = rand.Read(b)
 	return fmt.Sprintf("ORD-%s-%s", time.Now().Format("060102"), strings.ToUpper(hex.EncodeToString(b)))
 }
@@ -276,7 +282,7 @@ func (h *Handler) create(ctx context.Context, in createInput) ([]*Order, error) 
 		`SELECT p.id, p.shop_id, p.name, effective_product_price(p.id,p.price,now())::float8, p.stock,effective_product_variants(p.id,p.variant_rows,now())
 		 FROM products p JOIN shops s ON s.id = p.shop_id
 		 WHERE p.id = ANY($1) AND p.deleted_at IS NULL AND p.status = 'published'
-		   AND NOT p.is_hidden AND s.status = 'approved'
+		   AND NOT p.is_hidden AND s.status = 'approved' AND seller_active(s.owner_id)
 		 ORDER BY p.id FOR UPDATE OF p`, ids)
 	if err != nil {
 		return nil, err
@@ -606,7 +612,7 @@ func (h *Handler) ChangeStatus(w http.ResponseWriter, r *http.Request) {
 		h.SellerGet(w, r)
 		return
 	}
-	if in.Status != "cancelled" && total > 0 && payStatus != "paid" {
+	if h.requirePayment && in.Status != "cancelled" && total > 0 && payStatus != "paid" {
 		httpx.Error(w, http.StatusConflict, "order must be paid before fulfillment")
 		return
 	}
@@ -641,12 +647,7 @@ func (h *Handler) ChangeStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if in.Status == "cancelled" {
-		if err := catalog.RestoreOrderStock(ctx, tx, id); err != nil {
-			httpx.Internal(w, err)
-			return
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO stock_movements (shop_id,product_id,delta,kind,note)
-        SELECT $2,oi.product_id,oi.quantity,'return','Отмена заказа #' || ($1::bigint)::text FROM order_items oi WHERE oi.order_id=$1`, id, shopID); err != nil {
+		if err := releaseOrder(ctx, tx, id, fmt.Sprintf("Отмена заказа #%d", id)); err != nil {
 			httpx.Internal(w, err)
 			return
 		}

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -158,13 +159,16 @@ type productInput struct {
 	Tags        *string    `json:"tags"`
 	Variants    *string    `json:"variants"`
 
-	CategoryID  *int64       `json:"category_id"`
-	Name        *string      `json:"name"`
-	Description *string      `json:"description"`
-	Price       *float64     `json:"price"`
-	Stock       *int         `json:"stock"`
-	Images      *[]string    `json:"images"`     // nil = не менять
-	Attributes  *[]Attribute `json:"attributes"` // nil = не менять
+	CategoryID  *int64   `json:"category_id"`
+	Name        *string  `json:"name"`
+	Description *string  `json:"description"`
+	Price       *float64 `json:"price"`
+	Stock       *int     `json:"stock"`
+	// StockWas — остаток, который видел продавец: меняем на разницу, чтобы не потерять продажи за время правки.
+	StockWas *int `json:"stock_was"`
+
+	Images     *[]string    `json:"images"`     // nil = не менять
+	Attributes *[]Attribute `json:"attributes"` // nil = не менять
 }
 
 func (in *productInput) validate() string {
@@ -211,37 +215,140 @@ func (in *productInput) validate() string {
 			if strings.TrimSpace(u) == "" {
 				return "image url must not be empty"
 			}
-			if !strings.HasPrefix(u, "/") && !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
-				return "image url must start with / or http"
-			}
 		}
 	}
 	if in.Attributes != nil {
+		if len(*in.Attributes) > 100 {
+			return "at most 100 attributes per product"
+		}
 		for _, a := range *in.Attributes {
 			if strings.TrimSpace(a.Name) == "" {
 				return "attribute name must not be empty"
 			}
+			if tooLong(a.Name, 100) || tooLong(a.Value, 1000) || tooLong(a.Group, 100) {
+				return "product fields are too long"
+			}
+		}
+	}
+	for _, f := range []struct {
+		v   *string
+		max int
+	}{{in.Description, 5000}, {in.Details, 20000}, {in.Brand, 200}, {in.Tags, 1000}, {in.Variants, 2000}, {in.SKU, 100}} {
+		if f.v != nil && tooLong(*f.v, f.max) {
+			return "product fields are too long"
 		}
 	}
 	return ""
 }
 
-// needsReview сообщает, меняет ли правка то, что проверял модератор: название, описание или фото.
-// Крайние пробелы и порядок фото не считаются изменением.
-func (in *productInput) needsReview(name, description string, images []string) bool {
-	if in.Name != nil && strings.TrimSpace(*in.Name) != strings.TrimSpace(name) {
-		return true
-	}
-	if in.Description != nil && strings.TrimSpace(*in.Description) != strings.TrimSpace(description) {
-		return true
-	}
+func tooLong(s string, n int) bool { return utf8.RuneCountInString(s) > n }
+
+// checkImages: новые фото — только загруженные на сайт; уже сохранённые прежние ссылки допустимы.
+func (in *productInput) checkImages(old []string) bool {
 	if in.Images == nil {
-		return false
+		return true
 	}
-	was, now := slices.Clone(images), slices.Clone(*in.Images)
-	slices.Sort(was)
-	slices.Sort(now)
-	return !slices.Equal(was, now)
+	for _, u := range *in.Images {
+		if !shop.ValidImageURL(u) && !slices.Contains(old, u) {
+			return false
+		}
+	}
+	return true
+}
+
+// content — всё, что видят покупатели и проверяет модератор.
+type content struct {
+	name, description, brand, details, tags, variants string
+	categoryID                                        *int64
+	images                                            []string
+	attributes                                        []Attribute
+	variantRows                                       []Variant
+}
+
+// needsReview сообщает, меняет ли правка то, что проверял модератор. Цена, остаток, артикул,
+// крайние пробелы и порядок фото и характеристик проверки не требуют.
+func (in *productInput) needsReview(old content) bool {
+	for _, f := range []struct {
+		v   *string
+		old string
+	}{{in.Name, old.name}, {in.Description, old.description}, {in.Brand, old.brand}, {in.Details, old.details}, {in.Tags, old.tags}, {in.Variants, old.variants}} {
+		if f.v != nil && strings.TrimSpace(*f.v) != strings.TrimSpace(f.old) {
+			return true
+		}
+	}
+	if in.CategoryID != nil && (old.categoryID == nil || *in.CategoryID != *old.categoryID) {
+		return true
+	}
+	same := func(a, b []string) bool {
+		a, b = slices.Clone(a), slices.Clone(b)
+		slices.Sort(a)
+		slices.Sort(b)
+		return slices.Equal(a, b)
+	}
+	if in.Images != nil && !same(*in.Images, old.images) {
+		return true
+	}
+	if in.Attributes != nil && !same(attributeKeys(*in.Attributes), attributeKeys(old.attributes)) {
+		return true
+	}
+	return in.VariantRows != nil && !same(variantKeys(*in.VariantRows), variantKeys(old.variantRows))
+}
+
+func attributeKeys(items []Attribute) []string {
+	out := []string{}
+	for _, a := range items {
+		group := strings.TrimSpace(a.Group)
+		if group == "" {
+			group = "Обязательные" // так форма продавца показывает характеристики без группы
+		}
+		out = append(out, strings.TrimSpace(a.Name)+"\x00"+strings.TrimSpace(a.Value)+"\x00"+group)
+	}
+	return out
+}
+
+func variantKeys(items []Variant) []string {
+	out := []string{}
+	for _, v := range items {
+		out = append(out, strings.TrimSpace(v.Color)+"\x00"+strings.TrimSpace(v.Size))
+	}
+	return out
+}
+
+// mergeStock применяет изменение остатка к текущему значению из базы.
+// Без stock_was остаток задаётся как есть.
+func (in *productInput) mergeStock(stock int, rows []Variant) string {
+	if in.VariantRows != nil && len(*in.VariantRows) > 0 {
+		current := map[string]int{}
+		for _, v := range rows {
+			current[v.ID] = v.Stock
+		}
+		next := slices.Clone(*in.VariantRows)
+		for i := range next {
+			if have, ok := current[next[i].ID]; ok && next[i].StockWas != nil {
+				next[i].Stock += have - *next[i].StockWas
+			}
+			next[i].StockWas = nil
+			if next[i].Stock < 0 {
+				return "stock changed while editing"
+			}
+		}
+		price, total := VariantTotals(next)
+		in.VariantRows, in.Price, in.Stock = &next, &price, &total
+		return ""
+	}
+	if in.VariantRows == nil && len(rows) > 0 {
+		// Цена и остаток товара с вариантами складываются из вариантов.
+		in.Price, in.Stock = nil, nil
+		return ""
+	}
+	if in.Stock != nil && in.StockWas != nil {
+		next := *in.Stock + stock - *in.StockWas
+		if next < 0 {
+			return "stock changed while editing"
+		}
+		in.Stock = &next
+	}
+	return ""
 }
 
 func replaceExtras(ctx context.Context, tx pgx.Tx, id int64, in *productInput) error {
@@ -308,6 +415,11 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, msg)
 		return
 	}
+	if !in.checkImages(nil) {
+		httpx.Error(w, http.StatusBadRequest, "image must be uploaded to the site")
+		return
+	}
+	in.mergeStock(0, nil)
 	stock := 0
 	if in.Stock != nil {
 		stock = *in.Stock
@@ -459,21 +571,34 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(ctx)
 
 	var oldStock int
-	var oldStatus, oldName, oldDescription string
-	var oldImages []string
-	if err := tx.QueryRow(ctx, `SELECT stock, status, name, description,
-		  ARRAY(SELECT url FROM product_images WHERE product_id = products.id)
+	var oldStatus string
+	var old content
+	err = tx.QueryRow(ctx, `SELECT stock, status, name, description, brand, details, tags, variants, category_id, variant_rows,
+		  ARRAY(SELECT url FROM product_images WHERE product_id = products.id),
+		  COALESCE((SELECT jsonb_agg(jsonb_build_object('name', a.name, 'value', a.value, 'group', a.group_name))
+		    FROM product_attributes a WHERE a.product_id = products.id), '[]')
 		FROM products WHERE id=$1 AND shop_id=$2 AND deleted_at IS NULL FOR UPDATE`, id, shopID).
-		Scan(&oldStock, &oldStatus, &oldName, &oldDescription, &oldImages); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			httpx.Error(w, http.StatusNotFound, "product not found")
-		} else {
-			httpx.Internal(w, err)
-		}
+		Scan(&oldStock, &oldStatus, &old.name, &old.description, &old.brand, &old.details, &old.tags, &old.variants,
+			&old.categoryID, &old.variantRows, &old.images, &old.attributes)
+	if errors.Is(err, pgx.ErrNoRows) {
+		httpx.Error(w, http.StatusNotFound, "product not found")
 		return
 	}
+	if err != nil {
+		httpx.Internal(w, err)
+		return
+	}
+	if !in.checkImages(old.images) {
+		httpx.Error(w, http.StatusBadRequest, "image must be uploaded to the site")
+		return
+	}
+	if msg := in.mergeStock(oldStock, old.variantRows); msg != "" {
+		httpx.Error(w, http.StatusConflict, msg)
+		return
+	}
+	changed := in.needsReview(old)
 	// Одобренный товар нельзя незаметно подменить: после такой правки он снова ждёт модерации.
-	if oldStatus == "published" && in.Status == nil && in.needsReview(oldName, oldDescription, oldImages) {
+	if oldStatus == "published" && in.Status == nil && changed {
 		pending := "pending"
 		in.Status = &pending
 	}
@@ -490,9 +615,10 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		   tags = COALESCE($11, tags),
 		   variants = COALESCE($12, variants),
 		   status = COALESCE($13, status),
+		   content_version = content_version + CASE WHEN $14 THEN 1 ELSE 0 END,
 		   updated_at  = now()
 		 WHERE id = $1 AND shop_id = $2 AND deleted_at IS NULL`,
-		id, shopID, in.CategoryID, in.Name, in.Description, in.Price, in.Stock, in.SKU, in.Brand, in.Details, in.Tags, in.Variants, in.Status)
+		id, shopID, in.CategoryID, in.Name, in.Description, in.Price, in.Stock, in.SKU, in.Brand, in.Details, in.Tags, in.Variants, in.Status, changed)
 	if httpx.PgCode(err) == "23505" {
 		httpx.Error(w, http.StatusConflict, "sku already exists")
 		return
@@ -593,7 +719,7 @@ func (h *Handler) Show() http.HandlerFunc { return h.setHidden(false) }
 
 func (h *Handler) SetStock(w http.ResponseWriter, r *http.Request) { h.updateStock(w, r, true) }
 
-const visible = "p.deleted_at IS NULL AND p.status = 'published' AND NOT p.is_hidden AND s.status = 'approved'"
+const visible = shop.PublicProductSQL
 
 func (h *Handler) PublicList(w http.ResponseWriter, r *http.Request) {
 	limit, offset := httpx.Paging(r)
@@ -626,7 +752,7 @@ func (h *Handler) PublicList(w http.ResponseWriter, r *http.Request) {
 		add("p.shop_id = ?", int64(v))
 	}
 	if v := httpx.QueryInt(r, "collection_id", 0); v > 0 {
-		add("EXISTS (SELECT 1 FROM shop_collection_items ci JOIN shop_collections c ON c.id=ci.collection_id WHERE ci.product_id=p.id AND c.id=? AND c.shop_id=p.shop_id AND c.active)", int64(v))
+		add("EXISTS (SELECT 1 FROM shop_collection_items ci JOIN shop_collections c ON c.id=ci.collection_id WHERE ci.product_id=p.id AND c.id=? AND c.shop_id=p.shop_id AND c.active AND c.status='published')", int64(v))
 	}
 	if v, ok := httpx.QueryFloat(r, "min_price"); ok {
 		add("effective_product_price(p.id,p.price,now()) >= ?", v)
@@ -697,7 +823,7 @@ func (h *Handler) Categories(w http.ResponseWriter, r *http.Request) {
 	var args []any
 	if sid := httpx.QueryInt(r, "shop_id", 0); sid > 0 {
 		args = []any{int64(sid)}
-		query = `WITH RECURSIVE selected AS (SELECT c.id,c.name,c.parent_id FROM categories c WHERE EXISTS (SELECT 1 FROM products p JOIN shops s ON s.id=p.shop_id WHERE p.category_id=c.id AND p.shop_id=$1 AND p.status='published' AND NOT p.is_hidden AND p.deleted_at IS NULL AND s.status='approved') UNION SELECT c.id,c.name,c.parent_id FROM categories c JOIN selected child ON child.parent_id=c.id) SELECT id,name,parent_id FROM selected ORDER BY id`
+		query = `WITH RECURSIVE selected AS (SELECT c.id,c.name,c.parent_id FROM categories c WHERE EXISTS (SELECT 1 FROM products p JOIN shops s ON s.id=p.shop_id WHERE p.category_id=c.id AND p.shop_id=$1 AND p.status='published' AND NOT p.is_hidden AND p.deleted_at IS NULL AND s.status='approved' AND seller_active(s.owner_id)) UNION SELECT c.id,c.name,c.parent_id FROM categories c JOIN selected child ON child.parent_id=c.id) SELECT id,name,parent_id FROM selected ORDER BY id`
 	}
 	rows, err := h.pool.Query(r.Context(), query, args...)
 	if err != nil {

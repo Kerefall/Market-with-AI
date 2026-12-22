@@ -2,6 +2,8 @@ package ai
 
 import (
 	"context"
+	"github.com/go-chi/chi/v5/middleware"
+	"log"
 	"net/http"
 	"shopai/internal/auth"
 	"shopai/internal/httpx"
@@ -43,6 +45,13 @@ func (h *Handler) Quota(next http.Handler) http.Handler {
 			httpx.Internal(w, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, requestKey{}, id)))
+		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+		next.ServeHTTP(ww, r.WithContext(context.WithValue(ctx, requestKey{}, id)))
+		// Запрос отклонён до обращения к ИИ (неверные поля, модель не настроена): попытку возвращаем.
+		if s := ww.Status(); s == 400 || s == 404 || s == 503 {
+			if _, err = h.pool.Exec(context.WithoutCancel(ctx), "DELETE FROM ai_requests WHERE id=$1", id); err != nil {
+				log.Printf("ai quota: %v", err)
+			}
+		}
 	})
 }

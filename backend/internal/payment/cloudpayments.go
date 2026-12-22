@@ -89,7 +89,7 @@ func (h *Handler) Intent(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusConflict, "order is cancelled")
 		return
 	}
-	if payStatus == "paid" {
+	if settled(payStatus) {
 		httpx.Error(w, http.StatusConflict, "order is already paid")
 		return
 	}
@@ -111,7 +111,7 @@ func (h *Handler) Intent(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 502, "payment provider unavailable")
 		return
 	}
-	if current == "paid" {
+	if settled(current) {
 		httpx.Error(w, 409, "order is already paid")
 		return
 	}
@@ -263,7 +263,7 @@ func (h *Handler) Check(w http.ResponseWriter, r *http.Request) {
 		reply(w, codeInvoiceNotFnd)
 	case f["Currency"] != "RUB" || !sameAmount(f["Amount"], o.total):
 		reply(w, codeBadAmount)
-	case o.status == "cancelled" || o.payStatus == "paid":
+	case o.status == "cancelled" || settled(o.payStatus):
 		reply(w, codeRejected)
 	default:
 		reply(w, codeOK)
@@ -324,7 +324,7 @@ func (h *Handler) Fail(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	if o == nil || o.payStatus == "paid" || o.payStatus == "refund_pending" || o.payStatus == "refunded" || o.payStatus == "refund_failed" {
+	if o == nil || settled(o.payStatus) {
 		reply(w, codeOK)
 		return
 	}

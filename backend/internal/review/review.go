@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"shopai/internal/auth"
 	"shopai/internal/httpx"
+	"shopai/internal/shop"
 	"strings"
 	"unicode/utf8"
 )
@@ -19,6 +20,16 @@ func NewHandler(pool *pgxpool.Pool) *Handler { return &Handler{pool: pool} }
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	id, ok := httpx.IDParam(w, r, "id")
 	if !ok {
+		return
+	}
+	// Отзывы снятого с продажи товара покупателям не показываем.
+	var visible bool
+	if err := h.pool.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM products p JOIN shops s ON s.id=p.shop_id WHERE p.id=$1 AND "+shop.PublicProductSQL+")", id).Scan(&visible); err != nil {
+		httpx.Internal(w, err)
+		return
+	}
+	if !visible {
+		httpx.Error(w, 404, "product not found")
 		return
 	}
 	rows, err := h.pool.Query(r.Context(), `SELECT jsonb_build_object('id',r.id,'rating',r.rating,'body',r.body,'created_at',r.created_at,'author',COALESCE(NULLIF(u.display_name,''),'Покупатель')) FROM reviews r JOIN users u ON u.id=r.user_id WHERE r.product_id=$1 AND r.status='published' ORDER BY r.created_at DESC LIMIT 100`, id)
@@ -92,7 +103,7 @@ func (h *Handler) Save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var result json.RawMessage
-	err = h.pool.QueryRow(r.Context(), `INSERT INTO reviews(user_id,product_id,rating,body) VALUES($1,$2,$3,$4) ON CONFLICT(product_id,user_id) DO UPDATE SET rating=EXCLUDED.rating,body=EXCLUDED.body,status='pending',reason='',created_at=now() RETURNING to_jsonb(reviews)`, user, id, in.Rating, in.Body).Scan(&result)
+	err = h.pool.QueryRow(r.Context(), `INSERT INTO reviews(user_id,product_id,rating,body) VALUES($1,$2,$3,$4) ON CONFLICT(product_id,user_id) DO UPDATE SET rating=EXCLUDED.rating,body=EXCLUDED.body,status='pending',reason='',created_at=now(),content_version=reviews.content_version+1 RETURNING to_jsonb(reviews)`, user, id, in.Rating, in.Body).Scan(&result)
 	if err != nil {
 		httpx.Internal(w, err)
 		return
@@ -101,7 +112,7 @@ func (h *Handler) Save(w http.ResponseWriter, r *http.Request) {
 }
 func (h *Handler) AdminList(w http.ResponseWriter, r *http.Request) {
 	limit, offset := httpx.Paging(r)
-	rows, err := h.pool.Query(r.Context(), `SELECT to_jsonb(r)||jsonb_build_object('product_name',p.name,'shop_name',s.name,'author',COALESCE(NULLIF(u.display_name,''),'Покупатель')) FROM reviews r JOIN products p ON p.id=r.product_id JOIN shops s ON s.id=p.shop_id JOIN users u ON u.id=r.user_id WHERE ($1='' OR r.status=$1) ORDER BY r.created_at DESC LIMIT $2 OFFSET $3`, r.URL.Query().Get("status"), limit, offset)
+	rows, err := h.pool.Query(r.Context(), `SELECT to_jsonb(r)||jsonb_build_object('product_name',p.name,'shop_name',s.name,'author',COALESCE(NULLIF(u.display_name,''),'Покупатель')) FROM reviews r JOIN products p ON p.id=r.product_id JOIN shops s ON s.id=p.shop_id JOIN users u ON u.id=r.user_id WHERE ($1='' OR r.status=$1) ORDER BY r.status='pending' DESC,r.created_at DESC LIMIT $2 OFFSET $3`, r.URL.Query().Get("status"), limit, offset)
 	if err != nil {
 		httpx.Internal(w, err)
 		return
@@ -121,35 +132,4 @@ func (h *Handler) AdminList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, 200, items)
-}
-func (h *Handler) Moderate(w http.ResponseWriter, r *http.Request) {
-	id, ok := httpx.IDParam(w, r, "id")
-	if !ok {
-		return
-	}
-	var in struct {
-		Status string `json:"status"`
-		Reason string `json:"reason"`
-	}
-	if !httpx.Decode(w, r, &in) {
-		return
-	}
-	if in.Status != "published" && in.Status != "rejected" {
-		httpx.Error(w, 400, "invalid review status")
-		return
-	}
-	if in.Status == "rejected" && strings.TrimSpace(in.Reason) == "" {
-		httpx.Error(w, 400, "reason is required when rejecting")
-		return
-	}
-	tag, err := h.pool.Exec(r.Context(), "UPDATE reviews SET status=$2,reason=$3 WHERE id=$1", id, in.Status, strings.TrimSpace(in.Reason))
-	if err != nil {
-		httpx.Internal(w, err)
-		return
-	}
-	if tag.RowsAffected() == 0 {
-		httpx.Error(w, 404, "review not found")
-		return
-	}
-	httpx.JSON(w, 200, map[string]string{"status": in.Status})
 }

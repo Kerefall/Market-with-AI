@@ -1,10 +1,11 @@
 package order
 
 import (
+	"errors"
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"net/http"
 	"shopai/internal/auth"
-	"shopai/internal/catalog"
 	"shopai/internal/httpx"
 	"shopai/internal/notify"
 )
@@ -52,8 +53,12 @@ func (h *Handler) CancelMine(w http.ResponseWriter, r *http.Request) {
 	var id, shopID int64
 	var status, paid string
 	err = tx.QueryRow(r.Context(), "SELECT id,shop_id,status,payment_status FROM orders WHERE number=$1 AND buyer_id=$2 FOR UPDATE", chi.URLParam(r, "number"), user).Scan(&id, &shopID, &status, &paid)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.Error(w, 404, "order not found")
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, err)
 		return
 	}
 	if (status != "new" && status != "assembling") || (paid == "paid" || paid == "refund_pending" || paid == "refunded" || paid == "refund_failed") {
@@ -62,10 +67,7 @@ func (h *Handler) CancelMine(w http.ResponseWriter, r *http.Request) {
 	}
 	_, err = tx.Exec(r.Context(), "UPDATE orders SET status='cancelled' WHERE id=$1", id)
 	if err == nil {
-		err = catalog.RestoreOrderStock(r.Context(), tx, id)
-	}
-	if err == nil {
-		_, err = tx.Exec(r.Context(), "INSERT INTO stock_movements(shop_id,product_id,delta,kind,note) SELECT $2,product_id,quantity,'return','Отмена заказа покупателем' FROM order_items WHERE order_id=$1", id, shopID)
+		err = releaseOrder(r.Context(), tx, id, "Отмена заказа покупателем")
 	}
 	if err == nil {
 		_, err = tx.Exec(r.Context(), "INSERT INTO order_status_history(order_id,status,changed_by) VALUES($1,'cancelled',$2)", id, user)

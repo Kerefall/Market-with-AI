@@ -7,7 +7,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"shopai/internal/auth"
 	"shopai/internal/httpx"
 	"shopai/internal/shop"
 )
@@ -84,100 +83,6 @@ func (h *Handler) ProductsByStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, out)
-}
-
-type decisionInput struct {
-	Decision string `json:"decision"`
-	Reason   string `json:"reason"`
-}
-
-// ModerateShop: POST /api/admin/shops/{id}/moderate {"decision":"approved|rejected","reason":"..."}
-func (h *Handler) ModerateShop(w http.ResponseWriter, r *http.Request) {
-	h.moderate(w, r, "shop", []string{"approved", "rejected"}, "rejected")
-}
-
-// ModerateProduct: POST /api/admin/products/{id}/moderate {"decision":"published|rejected","reason":"..."}
-func (h *Handler) ModerateProduct(w http.ResponseWriter, r *http.Request) {
-	h.moderate(w, r, "product", []string{"published", "rejected"}, "rejected")
-}
-
-func (h *Handler) moderate(w http.ResponseWriter, r *http.Request, kind string, allowed []string, needReason string) {
-	id, ok := httpx.IDParam(w, r, "id")
-	if !ok {
-		return
-	}
-	var in decisionInput
-	if !httpx.Decode(w, r, &in) {
-		return
-	}
-	in.Reason = strings.TrimSpace(in.Reason)
-	valid := false
-	for _, a := range allowed {
-		if in.Decision == a {
-			valid = true
-		}
-	}
-	if !valid {
-		httpx.Error(w, http.StatusBadRequest, "decision must be one of: "+strings.Join(allowed, ", "))
-		return
-	}
-	if in.Decision == needReason && in.Reason == "" {
-		httpx.Error(w, http.StatusBadRequest, "reason is required when rejecting")
-		return
-	}
-	claims := auth.FromContext(r.Context())
-	ctx := r.Context()
-	tx, err := h.pool.Begin(ctx)
-	if err != nil {
-		httpx.Internal(w, err)
-		return
-	}
-	defer tx.Rollback(ctx)
-
-	var affected int64
-	if kind == "shop" {
-		tag, err := tx.Exec(ctx, "UPDATE shops SET status = $2 WHERE id = $1", id, in.Decision)
-		if err != nil {
-			httpx.Internal(w, err)
-			return
-		}
-		affected = tag.RowsAffected()
-		if affected > 0 {
-			_, err = tx.Exec(ctx,
-				"INSERT INTO moderation_records (shop_id, moderator_id, decision, reason) VALUES ($1, $2, $3, $4)",
-				id, claims.UserID, in.Decision, in.Reason)
-		}
-		if err != nil {
-			httpx.Internal(w, err)
-			return
-		}
-	} else {
-		tag, err := tx.Exec(ctx,
-			"UPDATE products SET status = $2, updated_at = now() WHERE id = $1 AND deleted_at IS NULL", id, in.Decision)
-		if err != nil {
-			httpx.Internal(w, err)
-			return
-		}
-		affected = tag.RowsAffected()
-		if affected > 0 {
-			_, err = tx.Exec(ctx,
-				"INSERT INTO moderation_records (product_id, moderator_id, decision, reason) VALUES ($1, $2, $3, $4)",
-				id, claims.UserID, in.Decision, in.Reason)
-		}
-		if err != nil {
-			httpx.Internal(w, err)
-			return
-		}
-	}
-	if affected == 0 {
-		httpx.Error(w, http.StatusNotFound, kind+" not found")
-		return
-	}
-	if err := tx.Commit(ctx); err != nil {
-		httpx.Internal(w, err)
-		return
-	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"id": id, "decision": in.Decision})
 }
 
 // CreateCategory: POST /api/admin/categories {"name":"...","parent_id":null}

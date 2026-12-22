@@ -3,6 +3,7 @@ package httpx
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"net/mail"
@@ -36,7 +37,15 @@ func Internal(w http.ResponseWriter, err error) {
 // Decode читает JSON из тела запроса (не больше 1 МБ). При ошибке сам отвечает 400.
 func Decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+	dec := json.NewDecoder(r.Body)
+	err := dec.Decode(v)
+	if err == nil {
+		// После объекта не должно быть ничего: иначе разные части API поймут запрос по-разному.
+		if _, extra := dec.Token(); extra != io.EOF {
+			err = errors.New("trailing data")
+		}
+	}
+	if err != nil {
 		Error(w, http.StatusBadRequest, "invalid json")
 		return false
 	}

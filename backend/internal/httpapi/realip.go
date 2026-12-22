@@ -1,10 +1,8 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"io"
+	"crypto/subtle"
 	"net"
 	"net/http"
 	"strings"
@@ -13,6 +11,40 @@ import (
 )
 
 type proxiedKey struct{}
+type verifiedKey struct{}
+
+// Заголовки, в которых сайт передаёт адрес посетителя. Вторым идёт общий секрет:
+// без него адрес мог бы подставить кто угодно.
+const (
+	clientIPHeader     = "X-Client-IP"
+	clientSecretHeader = "X-Client-IP-Secret"
+)
+
+// verifiedIP берёт адрес посетителя там, где подделать его нельзя: от сайта с общим секретом
+// или, на Vercel, из X-Real-IP, который платформа всегда переписывает сама.
+func verifiedIP(secret string, onVercel bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ip := ""
+			if secret != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get(clientSecretHeader)), []byte(secret)) == 1 {
+				ip = r.Header.Get(clientIPHeader)
+			} else if onVercel {
+				ip = r.Header.Get("X-Real-IP")
+			}
+			r.Header.Del(clientSecretHeader)
+			if net.ParseIP(ip) != nil {
+				r.RemoteAddr = ip
+				r = r.WithContext(context.WithValue(r.Context(), verifiedKey{}, true))
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func hasVerifiedIP(r *http.Request) bool {
+	ok, _ := r.Context().Value(verifiedKey{}).(bool)
+	return ok
+}
 
 // realIP подменяет r.RemoteAddr адресом клиента из X-Real-IP / X-Forwarded-For,
 // но только если запрос пришёл от доверенного прокси (фронтенд Next.js, nginx).
@@ -22,6 +54,10 @@ type proxiedKey struct{}
 func realIP(trusted []*net.IPNet) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if hasVerifiedIP(r) {
+				next.ServeHTTP(w, r)
+				return
+			}
 			if peer := remoteIP(r.RemoteAddr); peer != nil && ipIn(peer, trusted) {
 				if ip := forwardedIP(r); ip != "" {
 					r.RemoteAddr = ip
@@ -40,7 +76,12 @@ func clientIPKey(r *http.Request) string {
 	if unknown, _ := r.Context().Value(proxiedKey{}).(bool); unknown {
 		return ""
 	}
-	return ratelimit.ByIP(r)
+	key := ratelimit.ByIP(r)
+	// Одному абоненту IPv6 выдают целую сеть /64: считаем её одним адресом.
+	if ip := net.ParseIP(key); ip != nil && ip.To4() == nil {
+		return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+	}
+	return key
 }
 
 func forwardedIP(r *http.Request) string {
@@ -71,26 +112,4 @@ func ipIn(ip net.IP, nets []*net.IPNet) bool {
 		}
 	}
 	return false
-}
-
-// loginEmailKey — ключ лимита по email из тела запроса на вход: защищает конкретный аккаунт
-// от подбора пароля даже при смене IP. Тело восстанавливается для обработчика.
-func loginEmailKey(r *http.Request) string {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	_ = r.Body.Close()
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	if err != nil {
-		return ""
-	}
-	var req struct {
-		Email string `json:"email"`
-	}
-	if json.Unmarshal(body, &req) != nil {
-		return ""
-	}
-	email := strings.ToLower(strings.TrimSpace(req.Email))
-	if email == "" {
-		return ""
-	}
-	return "email:" + email
 }

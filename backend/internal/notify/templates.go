@@ -122,3 +122,29 @@ func PasswordChanged() (subject, body string) {
 		"Здравствуйте!\n\nПароль от вашего аккаунта изменён, все входы на других устройствах завершены.\n" +
 			"Если это были не вы, восстановите пароль и свяжитесь с поддержкой.\n"
 }
+
+// ShopModerated: decision — approved, rejected, blocked или changes_rejected.
+func ShopModerated(name, decision, reason string) (subject, body string) {
+	what := map[string]string{
+		"approved":         "одобрен и виден покупателям",
+		"rejected":         "не прошёл проверку",
+		"blocked":          "заблокирован и скрыт от покупателей",
+		"changes_rejected": "работает в прежнем виде: изменения не прошли проверку",
+	}[decision]
+	body = fmt.Sprintf("Здравствуйте!\n\nМагазин «%s» %s.\n", oneLine(name), what)
+	if reason != "" {
+		body += "\nПричина: " + reason + "\n"
+	}
+	return "Проверка магазина", body + fmt.Sprintf("\nПрофиль магазина: %s/seller/profile\n", appURL)
+}
+
+func ContentRejected(kind, name, reason, path string) (subject, body string) {
+	return kind + ": нужны исправления",
+		fmt.Sprintf("Здравствуйте!\n\n%s «%s»: проверка не пройдена.\n\nПричина: %s\n\nИсправьте и отправьте снова: %s%s\n", kind, oneLine(name), reason, appURL, path)
+}
+
+func EmailChanged(newEmail string) (subject, body string) {
+	return "Адрес для входа изменён",
+		"Здравствуйте!\n\nДля вашего аккаунта указан новый адрес: " + newEmail +
+			".\n\nЕсли это сделали не вы, срочно обратитесь в поддержку.\n"
+}

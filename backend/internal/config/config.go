@@ -45,6 +45,8 @@ type Config struct {
 	RetentionDays int
 	// CRON_SECRET включает режим для Vercel: фоновые задачи идут не в циклах, а по запросам к /internal/jobs.
 	CronSecret string
+	// OnVercel: платформа сама проставляет X-Real-IP, ему можно верить.
+	OnVercel bool
 }
 
 // OnlinePayments: покупатель платит на сайте (ключи CloudPayments или учебный демо-режим).
@@ -80,6 +82,7 @@ func Load() (*Config, error) {
 		SMTPFrom:     getenv("SMTP_FROM", "Market <no-reply@market.local>"),
 		BrevoAPIKey:  os.Getenv("BREVO_API_KEY"),
 		CronSecret:   os.Getenv("CRON_SECRET"),
+		OnVercel:     os.Getenv("VERCEL") == "1",
 	}
 	for _, cidr := range strings.Split(getenv("TRUSTED_PROXIES", defaultTrustedProxies), ",") {
 		if cidr = strings.TrimSpace(cidr); cidr == "" || cidr == "none" {
@@ -115,6 +118,9 @@ func Load() (*Config, error) {
 	}
 	if c.CronSecret != "" && len(c.CronSecret) < 16 {
 		return nil, errors.New("CRON_SECRET must be at least 16 characters")
+	}
+	if c.CronSecret != "" && c.AdminPassword == "admin12345" {
+		return nil, errors.New("ADMIN_PASSWORD: стандартный пароль известен всем, задайте другой")
 	}
 	return c, nil
 }

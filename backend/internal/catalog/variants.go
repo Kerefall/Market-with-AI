@@ -15,6 +15,8 @@ type Variant struct {
 	SKU   string  `json:"sku"`
 	Price float64 `json:"price"`
 	Stock int     `json:"stock"`
+	// StockWas приходит только от формы продавца (см. mergeStock) и не хранится.
+	StockWas *int `json:"stock_was,omitempty"`
 }
 
 var variantIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
@@ -64,7 +66,7 @@ func AdjustVariantStock(ctx context.Context, tx pgx.Tx, id int64, variantID stri
 		found := false
 		for i := range variants {
 			if variants[i].ID == variantID {
-				if variants[i].Stock+delta < 0 || variants[i].Stock+delta > 1000000 {
+				if variants[i].Stock+delta < 0 {
 					return errors.New("not enough stock")
 				}
 				variants[i].Stock += delta
