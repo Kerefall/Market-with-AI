@@ -7,7 +7,7 @@
 | API | Go 1.22, chi, pgx, JWT | `backend/` |
 | База | PostgreSQL 16 | `backend/migrations/` |
 | Сайт | Next.js 16, React 19, TypeScript, Tailwind | `frontend/` |
-| Хостинг | Render (API и сайт), Neon (база), Brevo (письма) | `render.yaml`, `deploy/` |
+| Хостинг | Vercel (API и сайт), Neon (база), Brevo (письма); запасной — Render | `*/vercel.json`, `render.yaml`, `deploy/` |
 
 ```
 Браузер → Next.js (/api/* — прокси) → Go API → PostgreSQL

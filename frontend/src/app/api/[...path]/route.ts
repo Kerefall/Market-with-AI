@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { isIP } from "node:net";
 
 export const runtime = "nodejs";
@@ -10,6 +10,36 @@ const cookieOptions = {
   path: "/",
   maxAge: 86400,
 };
+
+const jobsInterval = 60_000;
+let lastJobs = 0;
+
+// На Vercel у API нет постоянных фоновых задач: письма, возвраты и автоотмену запускаем после ответа.
+// Действия на сайте запускают их сразу, просмотры и статистика — не чаще раза в минуту.
+function runJobsAfter(method: string, endpoint: string) {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return;
+  const passive =
+    ["GET", "HEAD"].includes(method) || endpoint === "catalog/events";
+  if (passive && Date.now() - lastJobs < jobsInterval) return;
+  lastJobs = Date.now();
+  after(async () => {
+    try {
+      const response = await fetch(
+        new URL("/internal/jobs", process.env.BACKEND_URL),
+        {
+          method: "POST",
+          headers: { authorization: "Bearer " + secret },
+          cache: "no-store",
+          signal: AbortSignal.timeout(60000),
+        },
+      );
+      if (!response.ok) console.error("jobs: ответ", response.status);
+    } catch (error) {
+      console.error("jobs:", error);
+    }
+  });
+}
 
 async function proxy(
   request: NextRequest,
@@ -39,6 +69,7 @@ async function proxy(
     response.cookies.set(cookieName, "", { ...cookieOptions, maxAge: 0 });
     return response;
   }
+  runJobsAfter(request.method, endpoint);
   const target = new URL(
     "/api/" + path.map(encodeURIComponent).join("/"),
     process.env.BACKEND_URL ?? "http://127.0.0.1:8080",

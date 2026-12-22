@@ -43,6 +43,8 @@ type Config struct {
 	LowStockThreshold int
 	// Сколько хранить отправленные письма и прочие служебные записи перед автоочисткой.
 	RetentionDays int
+	// CRON_SECRET включает режим для Vercel: фоновые задачи идут не в циклах, а по запросам к /internal/jobs.
+	CronSecret string
 }
 
 // OnlinePayments: покупатель платит на сайте (ключи CloudPayments или учебный демо-режим).
@@ -77,6 +79,7 @@ func Load() (*Config, error) {
 		SMTPPassword: os.Getenv("SMTP_PASSWORD"),
 		SMTPFrom:     getenv("SMTP_FROM", "Market <no-reply@market.local>"),
 		BrevoAPIKey:  os.Getenv("BREVO_API_KEY"),
+		CronSecret:   os.Getenv("CRON_SECRET"),
 	}
 	for _, cidr := range strings.Split(getenv("TRUSTED_PROXIES", defaultTrustedProxies), ",") {
 		if cidr = strings.TrimSpace(cidr); cidr == "" || cidr == "none" {
@@ -109,6 +112,9 @@ func Load() (*Config, error) {
 	}
 	if len(c.JWTSecret) < 16 {
 		return nil, errors.New("JWT_SECRET must be at least 16 characters")
+	}
+	if c.CronSecret != "" && len(c.CronSecret) < 16 {
+		return nil, errors.New("CRON_SECRET must be at least 16 characters")
 	}
 	return c, nil
 }

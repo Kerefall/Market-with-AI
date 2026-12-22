@@ -22,7 +22,7 @@ cd frontend && npm ci && npm run dev
 
 | Роль | Email | Пароль |
 |---|---|---|
-| Администратор | `admin@shop.test` | `admin12345` (на Render — значение `ADMIN_PASSWORD`) |
+| Администратор | `admin@shop.test` | `admin12345` (на живом сайте — значение `ADMIN_PASSWORD`) |
 | Продавец, «Садовый уголок» | `garden@shop.test` | `seller12345` |
 | Продавец, «Уютный дом» | `home@shop.test` | `seller12345` |
 | Продавец, «Техника рядом» | `tech@shop.test` | `seller12345` |
@@ -34,6 +34,6 @@ cd frontend && npm ci && npm run dev
 ## Документация
 
 - [Техническая документация](docs/TECHNICAL.md)
-- [Выкладка на Render](deploy/README.md)
+- [Выкладка на Vercel или Render](deploy/README.md)
 - [Проверка ИИ](docs/AI_QUALITY.md)
 - [API и настройки](backend/README.MD)
