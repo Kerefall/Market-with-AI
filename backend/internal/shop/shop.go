@@ -26,25 +26,28 @@ type Shop struct {
 	Address     string `json:"address"`
 	BankAccount string `json:"bank_account"`
 
-	ID             int64     `json:"id"`
-	OwnerID        int64     `json:"owner_id"`
-	Name           string    `json:"name"`
-	LogoURL        string    `json:"logo_url"`
-	HeroImageURL   string    `json:"hero_image_url"`
-	FooterImageURL string    `json:"footer_image_url"`
-	Description    string    `json:"description"`
-	Contacts       string    `json:"contacts"`
-	Status         string    `json:"status"` // pending | approved | rejected
-	CreatedAt      time.Time `json:"created_at"`
+	ID             int64  `json:"id"`
+	OwnerID        int64  `json:"owner_id"`
+	Name           string `json:"name"`
+	LogoURL        string `json:"logo_url"`
+	HeroImageURL   string `json:"hero_image_url"`
+	FooterImageURL string `json:"footer_image_url"`
+	Description    string `json:"description"`
+	Contacts       string `json:"contacts"`
+	Status         string `json:"status"` // pending | approved | rejected
+	// Причина отказа или блокировки, заполнена только в этих статусах.
+	RejectionReason string    `json:"rejection_reason,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
-const Cols = "id, owner_id, name, logo_url, description, contacts, status, created_at, phone, email, legal_form, legal_name, tax_id, address, bank_account, hero_image_url, footer_image_url"
+const Cols = "id, owner_id, name, logo_url, description, contacts, status, created_at, phone, email, legal_form, legal_name, tax_id, address, bank_account, hero_image_url, footer_image_url, " +
+	"CASE WHEN status IN ('rejected','blocked') THEN COALESCE((SELECT m.reason FROM moderation_records m WHERE m.shop_id=shops.id AND m.decision=shops.status ORDER BY m.id DESC LIMIT 1),'') ELSE '' END"
 
 type scanner interface{ Scan(dest ...any) error }
 
 func Scan(s scanner) (*Shop, error) {
 	var sh Shop
-	if err := s.Scan(&sh.ID, &sh.OwnerID, &sh.Name, &sh.LogoURL, &sh.Description, &sh.Contacts, &sh.Status, &sh.CreatedAt, &sh.Phone, &sh.Email, &sh.LegalForm, &sh.LegalName, &sh.TaxID, &sh.Address, &sh.BankAccount, &sh.HeroImageURL, &sh.FooterImageURL); err != nil {
+	if err := s.Scan(&sh.ID, &sh.OwnerID, &sh.Name, &sh.LogoURL, &sh.Description, &sh.Contacts, &sh.Status, &sh.CreatedAt, &sh.Phone, &sh.Email, &sh.LegalForm, &sh.LegalName, &sh.TaxID, &sh.Address, &sh.BankAccount, &sh.HeroImageURL, &sh.FooterImageURL, &sh.RejectionReason); err != nil {
 		return nil, err
 	}
 	return &sh, nil

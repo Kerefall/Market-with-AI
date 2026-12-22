@@ -82,6 +82,11 @@ check "правка названия уходит на модерацию" "$(ca
 call 404 GET "/api/catalog/products/$P" >/dev/null; echo "  ✓ до одобрения товара нет в каталоге"
 call 200 POST "/api/admin/products/$P/moderate" "$A" '{"decision":"published"}' >/dev/null
 check "после одобрения товар снова в каталоге" "$(call 200 GET "/api/catalog/products/$P" | jq -r .name)" "Новое название"
+call 200 POST "/api/admin/products/$P/moderate" "$A" '{"decision":"rejected","reason":"Нет фото товара"}' >/dev/null
+check "продавец видит причину отказа" "$(call 200 GET "/api/seller/products/$P" "$S" | jq -r .rejection_reason)" "Нет фото товара"
+call 200 PATCH "/api/seller/products/$P" "$S" '{"status":"pending"}' >/dev/null
+check "после повторной отправки причины нет" "$(call 200 GET "/api/seller/products/$P" "$S" | jq -r '.rejection_reason // "нет"')" "нет"
+call 200 POST "/api/admin/products/$P/moderate" "$A" '{"decision":"published"}' >/dev/null
 call 200 POST "/api/seller/products/$P/hide" "$S" >/dev/null
 call 404 GET "/api/catalog/products/$P" >/dev/null; echo "  ✓ скрытый товар пропал из каталога"
 call 204 DELETE "/api/seller/products/$P" "$S" >/dev/null

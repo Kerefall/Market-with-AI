@@ -40,30 +40,33 @@ type Product struct {
 	Tags        string    `json:"tags"`
 	Variants    string    `json:"variants"`
 
-	ID            int64       `json:"id"`
-	ShopID        int64       `json:"shop_id"`
-	CategoryID    *int64      `json:"category_id"`
-	Name          string      `json:"name"`
-	Description   string      `json:"description"`
-	Price         float64     `json:"price"`
-	OriginalPrice float64     `json:"original_price,omitempty"`
-	Stock         int         `json:"stock"`
-	Status        string      `json:"status"` // pending | published | rejected
-	IsHidden      bool        `json:"is_hidden"`
-	CreatedAt     time.Time   `json:"created_at"`
-	UpdatedAt     time.Time   `json:"updated_at"`
-	Images        []Image     `json:"images"`
-	Attributes    []Attribute `json:"attributes"`
+	ID            int64   `json:"id"`
+	ShopID        int64   `json:"shop_id"`
+	CategoryID    *int64  `json:"category_id"`
+	Name          string  `json:"name"`
+	Description   string  `json:"description"`
+	Price         float64 `json:"price"`
+	OriginalPrice float64 `json:"original_price,omitempty"`
+	Stock         int     `json:"stock"`
+	Status        string  `json:"status"` // pending | published | rejected
+	// Причина отказа модератора, заполнена только у отклонённого товара.
+	RejectionReason string      `json:"rejection_reason,omitempty"`
+	IsHidden        bool        `json:"is_hidden"`
+	CreatedAt       time.Time   `json:"created_at"`
+	UpdatedAt       time.Time   `json:"updated_at"`
+	Images          []Image     `json:"images"`
+	Attributes      []Attribute `json:"attributes"`
 }
 
-const productCols = "p.id, p.shop_id, p.category_id, p.name, p.description, p.price::float8, p.stock, p.status, p.is_hidden, p.created_at, p.updated_at, p.sku, p.brand, p.details, p.tags, p.variants, p.variant_rows"
+const productCols = "p.id, p.shop_id, p.category_id, p.name, p.description, p.price::float8, p.stock, p.status, p.is_hidden, p.created_at, p.updated_at, p.sku, p.brand, p.details, p.tags, p.variants, p.variant_rows, " +
+	"CASE WHEN p.status='rejected' THEN COALESCE((SELECT m.reason FROM moderation_records m WHERE m.product_id=p.id AND m.decision=p.status ORDER BY m.id DESC LIMIT 1),'') ELSE '' END"
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanProduct(s scanner) (*Product, error) {
 	var p Product
 	err := s.Scan(&p.ID, &p.ShopID, &p.CategoryID, &p.Name, &p.Description, &p.Price,
-		&p.Stock, &p.Status, &p.IsHidden, &p.CreatedAt, &p.UpdatedAt, &p.SKU, &p.Brand, &p.Details, &p.Tags, &p.Variants, &p.VariantRows)
+		&p.Stock, &p.Status, &p.IsHidden, &p.CreatedAt, &p.UpdatedAt, &p.SKU, &p.Brand, &p.Details, &p.Tags, &p.Variants, &p.VariantRows, &p.RejectionReason)
 	if err != nil {
 		return nil, err
 	}

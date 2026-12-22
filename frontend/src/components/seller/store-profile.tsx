@@ -89,6 +89,23 @@ function StoreProfileEditor() {
           появляться на витрине.
         </p>
       )}
+      {(profile.status === "rejected" || profile.status === "blocked") && (
+        <div
+          role="status"
+          className="mb-4 rounded-lg border border-destructive/30 bg-white p-4 text-sm"
+        >
+          <p className="font-medium text-destructive">
+            {profile.status === "blocked"
+              ? "Магазин заблокирован, его товары не видны покупателям"
+              : "Модератор отклонил магазин"}
+          </p>
+          {profile.rejectionReason && (
+            <p className="mt-1 whitespace-pre-line break-words">
+              Причина: {profile.rejectionReason}
+            </p>
+          )}
+        </div>
+      )}
       {!ready ? (
         <p role="status" className="seller-muted">
           Загрузка профиля…

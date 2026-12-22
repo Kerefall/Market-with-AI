@@ -131,6 +131,7 @@ components:
         description: { type: string }
         contacts: { type: string }
         status: { type: string, enum: [pending, approved, rejected, blocked] }
+        rejection_reason: { type: string, description: "Причина отказа или блокировки, есть только в этих статусах" }
         created_at: { type: string, format: date-time }
     ShopInput:
       type: object
@@ -226,6 +227,7 @@ components:
         price: { type: number }
         stock: { type: integer }
         status: { type: string, enum: [draft, pending, published, rejected] }
+        rejection_reason: { type: string, description: "Причина отказа модератора, есть только у отклонённого товара" }
         is_hidden: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

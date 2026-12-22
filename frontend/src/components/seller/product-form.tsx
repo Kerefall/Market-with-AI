@@ -402,6 +402,24 @@ export function ProductForm({ product }: { product?: Product }) {
           </h1>
         </div>
       </header>
+      {product?.status === "rejected" && (
+        <div
+          role="status"
+          className="mb-4 rounded-lg border border-destructive/30 bg-white p-4 text-sm"
+        >
+          <p className="font-medium text-destructive">
+            Модератор отклонил товар
+          </p>
+          {product.rejectionReason && (
+            <p className="mt-1 whitespace-pre-line break-words">
+              Причина: {product.rejectionReason}
+            </p>
+          )}
+          <p className="seller-muted mt-1">
+            Исправьте карточку и снова отправьте её на модерацию.
+          </p>
+        </div>
+      )}
       <form onSubmit={submit}>
         <div className="seller-product-layout">
           <div className="seller-product-panels">
