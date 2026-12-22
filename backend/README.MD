@@ -15,7 +15,9 @@ API: http://localhost:8080, документация Swagger: http://localhost:8
 
 ## Проверка
 
-    bash scripts/smoke.sh
+    bash scripts/smoke.sh      # быстрая проверка основных методов
+    bash scripts/scenario.sh   # продавец → админ → покупатель → продавец на новых аккаунтах
+    bash scripts/live_check.sh # стабильность, только чтение; адреса в WEB и API
     golangci-lint run    # настройки в .golangci.yml, тот же линтер запускается в CI
 
 ## Настройки окружения (.env)
@@ -24,7 +26,9 @@ API: http://localhost:8080, документация Swagger: http://localhost:8
 |---|---|
 | `JWT_SECRET` | Секрет подписи токенов, не короче 16 символов (генерация: `openssl rand -hex 32`) |
 | `LLM_API_URL`, `LLM_API_KEY`, `LLM_MODEL` | ИИ-провайдер (OpenAI-совместимый API). Без них работает демо-режим |
-| `CLOUDPAYMENTS_PUBLIC_ID`, `CLOUDPAYMENTS_API_SECRET` | Оплата через CloudPayments. Без них работает тестовая оплата |
+| `CLOUDPAYMENTS_PUBLIC_ID`, `CLOUDPAYMENTS_API_SECRET` | Оплата через CloudPayments. Без них онлайн-оплата выключена, если не задан `CLOUDPAYMENTS_PUBLIC_DEMO` |
+| `ADMIN_PASSWORD` | При старте заменяет стандартный пароль `admin@shop.test`. Обязательно на публичном стенде |
+| `CLOUDPAYMENTS_PUBLIC_DEMO` | `true` включает учебную оплату без списаний. Без неё и без ключей CloudPayments заказ нельзя оплатить, а продавец не может взять его в сборку |
 | `CORS_ORIGIN` | Адрес фронтенда (по умолчанию `*`) |
 | `ORDER_PAYMENT_TIMEOUT` | Через сколько отменять неоплаченный заказ, например `30m` или `2h` (по умолчанию `1h`, `off` — не отменять). Работает только при включённой онлайн-оплате |
 | `RATE_LIMIT` | `off` отключает лимиты частоты запросов (по умолчанию включены) |
@@ -76,6 +80,10 @@ API сам накатывает миграции из `migrations/` при ст�
 `GET /api/catalog/products/{id}/reviews/summary` → `{"summary": "текст" | null, "count": 5, "provider": "..."}`.
 `summary` равен `null`, если опубликованных отзывов меньше 3 или ИИ-провайдер недоступен — тогда блок не показывать.
 При `provider = "mock"` (ИИ не подключён) это сводка по оценкам, а не пересказ текста отзывов.
+
+## ИИ: описание и цена
+
+Промпты лежат в `internal/ai/prompts.go`, проверка ответов — в `internal/ai/quality.go`, оценка на наборе запросов — в [docs/AI_QUALITY.md](../docs/AI_QUALITY.md).
 
 ## Поиск по каталогу
 
