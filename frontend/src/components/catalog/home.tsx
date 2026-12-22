@@ -12,6 +12,7 @@ import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { useMarket } from "@/lib/market-store";
 import { storeLink } from "@/lib/shopping";
+import { OtherShops } from "./other-shops";
 import { ReportButton } from "./report-button";
 import { EmptyState, ImagePlaceholder, ProductCard } from "./storefront-ui";
 
@@ -152,6 +153,7 @@ export function StoreHome() {
           </div>
         </section>
       )}
+      <OtherShops current={profile.id} />
       <section className="shop-store-banner">
         <div>
           {profile.footerImage ? (

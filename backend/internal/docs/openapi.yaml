@@ -1297,6 +1297,16 @@ paths:
                         parent_id: { type: integer, nullable: true },
                       },
                   }
+  /api/catalog/shops:
+    get:
+      tags: [Catalog]
+      summary: Магазины, у которых есть товары на витрине
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, maximum: 100 } }
+        - { name: offset, in: query, schema: { type: integer } }
+      responses:
+        "200": { description: "Список: id, name, description, logo_url, products_count, image_url" }
+
   /api/catalog/shops/{id}:
     get:
       tags: [Catalog]

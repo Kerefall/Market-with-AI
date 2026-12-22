@@ -143,6 +143,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 		r.Get("/catalog/categories", catalogH.Categories)
 		r.With(assistantByIP).Post("/catalog/assistant", aiH.BuyerChat)
 		r.With(eventsByIP).Post("/catalog/events", analyticsH.Event)
+		r.Get("/catalog/shops", shopH.PublicList)
 		r.Get("/catalog/shops/{id}", shopH.Public)
 		r.Get("/catalog/shops/{id}/collections", promotionH.PublicCollections)
 

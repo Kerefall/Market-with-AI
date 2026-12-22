@@ -332,6 +332,35 @@ func (h *Handler) ListMine(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, 200, items)
 }
 
+// PublicList: GET /api/catalog/shops — магазины, в которых покупателю есть что посмотреть.
+func (h *Handler) PublicList(w http.ResponseWriter, r *http.Request) {
+	limit, offset := httpx.Paging(r)
+	rows, err := h.pool.Query(r.Context(), `SELECT s.id, s.name, s.description, s.logo_url, count(*)::int,
+			COALESCE((SELECT i.url FROM product_images i JOIN products ip ON ip.id = i.product_id
+				WHERE ip.shop_id = s.id AND ip.deleted_at IS NULL AND ip.status = 'published' AND NOT ip.is_hidden
+				ORDER BY ip.id, i.sort_order, i.id LIMIT 1), '')
+		FROM shops s JOIN products p ON p.shop_id = s.id
+		WHERE `+PublicProductSQL+` GROUP BY s.id ORDER BY s.id LIMIT $1 OFFSET $2`, limit, offset)
+	if err != nil {
+		httpx.Internal(w, err)
+		return
+	}
+	type item struct {
+		ID          int64  `json:"id"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		LogoURL     string `json:"logo_url"`
+		Products    int    `json:"products_count"`
+		ImageURL    string `json:"image_url"`
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[item])
+	if err != nil {
+		httpx.Internal(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, items)
+}
+
 // Public — страница магазина для покупателей (только одобренные магазины).
 func (h *Handler) Public(w http.ResponseWriter, r *http.Request) {
 	id, ok := httpx.IDParam(w, r, "id")
