@@ -22,7 +22,7 @@ func notifyCreated(ctx context.Context, db notify.DB, o *Order) error {
 	if err := notify.Enqueue(ctx, db, o.CustomerEmail, subject, body); err != nil {
 		return err
 	}
-	return notifySeller(ctx, db, o.ShopID, func() (string, string) { return notify.OrderCreatedSeller(o.Number, o.TotalAmount, lines) })
+	return notifySeller(ctx, db, o.ShopID, "order", func() (string, string) { return notify.OrderCreatedSeller(o.Number, o.TotalAmount, lines) })
 }
 
 // NotifyPaid — письмо продавцу об оплате; вызывается платёжным модулем в его транзакции.
@@ -33,7 +33,7 @@ func NotifyPaid(ctx context.Context, tx pgx.Tx, orderID int64) error {
 	if err := tx.QueryRow(ctx, "SELECT number, total_amount::float8, shop_id FROM orders WHERE id = $1", orderID).Scan(&number, &total, &shopID); err != nil {
 		return err
 	}
-	return notifySeller(ctx, tx, shopID, func() (string, string) { return notify.OrderPaidSeller(number, total) })
+	return notifySeller(ctx, tx, shopID, "order", func() (string, string) { return notify.OrderPaidSeller(number, total) })
 }
 
 // lowStockThreshold — при каком остатке предупреждать продавца (LOW_STOCK_THRESHOLD). 0 — не предупреждать.
@@ -71,14 +71,22 @@ func notifyLowStock(ctx context.Context, tx pgx.Tx, shopID int64, sold map[int64
 	if err := rows.Err(); err != nil || len(low) == 0 {
 		return err
 	}
-	return notifySeller(ctx, tx, shopID, func() (string, string) { return notify.LowStockSeller(low) })
+	return notifySeller(ctx, tx, shopID, "stock", func() (string, string) { return notify.LowStockSeller(low) })
 }
 
-func notifySeller(ctx context.Context, db notify.DB, shopID int64, msg func() (string, string)) error {
+// notifySeller отправляет продавцу письмо и кладёт короткое уведомление в кабинет. kind — order или stock.
+func notifySeller(ctx context.Context, db notify.DB, shopID int64, kind string, msg func() (string, string)) error {
 	to, err := notify.SellerEmail(ctx, db, shopID)
 	if err != nil {
 		return err
 	}
 	subject, body := msg()
+	link := "/seller/orders"
+	if kind == "stock" {
+		link = "/seller/inventory"
+	}
+	if err = notify.Push(ctx, db, shopID, kind, subject, "", link); err != nil {
+		return err
+	}
 	return notify.Enqueue(ctx, db, to, subject, body)
 }

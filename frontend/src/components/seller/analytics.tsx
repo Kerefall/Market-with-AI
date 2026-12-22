@@ -257,7 +257,14 @@ export function SellerAnalytics() {
           {
             label: "Прибыль",
             value: data?.profit == null ? "−" : formatPrice(data.profit),
-            note: "Нет данных о себестоимости",
+            note:
+              data?.profit == null
+                ? "Укажите себестоимость в карточках проданных товаров"
+                : data.profit_missing_units
+                  ? "Без учёта " +
+                    data.profit_missing_units +
+                    " шт. без себестоимости"
+                  : "Выручка минус себестоимость",
           },
           {
             label: "Средний чек",

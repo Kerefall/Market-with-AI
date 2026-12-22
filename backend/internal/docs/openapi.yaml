@@ -203,6 +203,7 @@ components:
             description: Остаток, который видел продавец. Тогда stock применяется как разница и продажи за время правки не теряются,
           }
         sku: { type: string }
+        cost: { type: number, nullable: true, description: "Себестоимость; есть только в ответах кабинета продавца" }
         brand: { type: string }
         details: { type: string }
         tags: { type: string }
@@ -361,6 +362,8 @@ components:
         orders_count: { type: integer }
         avg_check: { type: number }
         low_stock_products: { type: integer }
+        profit: { type: number, nullable: true, description: "null — себестоимость не указана" }
+        profit_missing_units: { type: integer, description: Продано штук без известной себестоимости }
         top_products:
           type: array
           items:
@@ -1297,6 +1300,15 @@ paths:
                         parent_id: { type: integer, nullable: true },
                       },
                   }
+  /api/catalog/products/{id}/related:
+    get:
+      tags: [Catalog]
+      summary: Что покупают вместе с товаром
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: "items — товары; basis — together (из общих заказов) или popular (популярное в магазине)" }
+        "404": { description: Товар не найден }
+
   /api/catalog/shops:
     get:
       tags: [Catalog]
@@ -1372,6 +1384,17 @@ paths:
           }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/admin/journal:
+    get:
+      tags: [Admin]
+      summary: Журнал решений администраторов
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [product, shop, review, collection, user] } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Offset" }
+      responses:
+        "200": { description: "Список: decision, reason, created_at, moderator, kind, target_name" }
   /api/admin/users:
     get:
       tags: [Admin]
@@ -1553,6 +1576,33 @@ paths:
           "200": { description: Изображение },
           "404": { description: Файл не найден },
         }
+  /api/seller/stock-forecast:
+    get:
+      tags: [Seller products]
+      summary: На сколько дней хватит остатков при нынешних продажах
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: "Список: product_id, name, stock, sold, days, days_left (null — продаж не было)" }
+  /api/seller/notifications:
+    get:
+      tags: [Seller]
+      summary: Уведомления продавца, новые сверху
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Limit" }, { $ref: "#/components/parameters/Offset" }]
+      responses:
+        "200": { description: "items (id, kind, title, body, link, read, created_at) и unread" }
+  /api/seller/notifications/read:
+    post:
+      tags: [Seller]
+      summary: Отметить прочитанными уведомления до up_to включительно
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { up_to: { type: integer } } }
+      responses:
+        "204": { description: Готово }
   /api/seller/stock-movements:
     get:
       tags: [Seller products]
@@ -1780,9 +1830,13 @@ paths:
   /api/ai/chat:
     post:
       summary: Отправить сообщение Люсе
+      description: >
+        С заголовком Accept: text/event-stream ответ приходит частями: события {"delta": "..."},
+        последним — итог с полями обычного ответа или {"error": "..."}.
+        Если модель недоступна, вместо ошибки приходит сводка магазина и provider = fallback.
       security: [{ bearerAuth: [] }]
       responses:
-        "200": { description: Успешно }
+        "200": { description: "conversation_id, content, provider, remaining" }
 
   /api/ai/photo:
     post:

@@ -50,6 +50,8 @@ const messages: Record<string, string> = {
     "Имя, телефон или адрес слишком длинные. Сократите их.",
   "price must be between 0 and 1000000000":
     "Укажите цену от 0 до 1 000 000 000 ₽.",
+  "cost must be between 0 and 1000000000":
+    "Укажите себестоимость от 0 до 1 000 000 000 ₽.",
   "stock must be between 0 and 1000000":
     "Укажите остаток от 0 до 1 000 000 шт.",
   "image url must start with / or http":
@@ -80,10 +82,7 @@ const messages: Record<string, string> = {
   "AI provider error": "Не удалось получить ответ ИИ. Попробуйте позже.",
 };
 
-export async function api<T>(
-  path: string,
-  options: RequestInit = {},
-): Promise<T> {
+function request(path: string, options: RequestInit) {
   const headers = new Headers(options.headers);
   if (
     typeof window !== "undefined" &&
@@ -96,42 +95,99 @@ export async function api<T>(
   }
   if (options.body && !(options.body instanceof FormData))
     headers.set("content-type", "application/json");
-  const response = await fetch("/api" + path, {
+  return fetch("/api" + path, {
     ...options,
     headers,
     credentials: "same-origin",
     cache: "no-store",
   });
+}
+
+function toError(response: Response, data: { error?: unknown }) {
+  const raw = String(data.error ?? "");
+  const retrySeconds = Number(response.headers.get("retry-after"));
+  const retryAfter =
+    Number.isFinite(retrySeconds) && retrySeconds > 0
+      ? Math.ceil(retrySeconds)
+      : undefined;
+  const message =
+    messages[raw] ??
+    (response.status === 429
+      ? retryAfter
+        ? `Слишком много запросов. Повторите через ${retryAfter} сек.`
+        : "Слишком много запросов. Попробуйте позже."
+      : undefined) ??
+    (raw.includes("email") && raw.includes("already")
+      ? "Этот email уже зарегистрирован."
+      : response.status === 401
+        ? "Войдите в аккаунт."
+        : response.status === 403
+          ? "Недостаточно прав для этого действия."
+          : response.status === 404
+            ? "Данные не найдены."
+            : response.status === 409
+              ? "Данные изменились. Обновите страницу и попробуйте снова."
+              : "Не удалось выполнить запрос. Проверьте данные и попробуйте снова.");
+  return new ApiError(message, response.status, retryAfter);
+}
+
+export async function api<T>(
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  const response = await request(path, options);
   if (response.status === 204) return undefined as T;
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const raw = String(data.error ?? "");
-    const retrySeconds = Number(response.headers.get("retry-after"));
-    const retryAfter =
-      Number.isFinite(retrySeconds) && retrySeconds > 0
-        ? Math.ceil(retrySeconds)
-        : undefined;
-    const message =
-      messages[raw] ??
-      (response.status === 429
-        ? retryAfter
-          ? `Слишком много запросов. Повторите через ${retryAfter} сек.`
-          : "Слишком много запросов. Попробуйте позже."
-        : undefined) ??
-      (raw.includes("email") && raw.includes("already")
-        ? "Этот email уже зарегистрирован."
-        : response.status === 401
-          ? "Войдите в аккаунт."
-          : response.status === 403
-            ? "Недостаточно прав для этого действия."
-            : response.status === 404
-              ? "Данные не найдены."
-              : response.status === 409
-                ? "Данные изменились. Обновите страницу и попробуйте снова."
-                : "Не удалось выполнить запрос. Проверьте данные и попробуйте снова.");
-    throw new ApiError(message, response.status, retryAfter);
-  }
+  if (!response.ok) throw toError(response, data);
   return data as T;
+}
+
+// Ответ по частям (text/event-stream): onDelta получает куски текста, результат — последнее событие.
+// Если сервер ответил обычным JSON, возвращает его целиком.
+export async function apiStream<T>(
+  path: string,
+  body: unknown,
+  onDelta: (part: string) => void,
+): Promise<T> {
+  const response = await request(path, {
+    method: "POST",
+    headers: { accept: "text/event-stream" },
+    body: JSON.stringify(body),
+  });
+  if (
+    !response.ok ||
+    !response.body ||
+    !response.headers.get("content-type")?.startsWith("text/event-stream")
+  ) {
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw toError(response, data);
+    return data as T;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let result: T | undefined;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const events = buffer.split("\n\n");
+    buffer = events.pop() ?? "";
+    for (const event of events) {
+      if (!event.startsWith("data: ")) continue;
+      const data = JSON.parse(event.slice(6));
+      if (data.error)
+        throw new ApiError(
+          "Не удалось сохранить ответ. Попробуйте ещё раз.",
+          500,
+        );
+      if (typeof data.delta === "string") onDelta(data.delta);
+      else result = data as T;
+    }
+  }
+  if (!result)
+    throw new ApiError("Связь прервалась. Попробуйте ещё раз.", 502);
+  return result;
 }
 
 export async function uploadImage(value: string) {

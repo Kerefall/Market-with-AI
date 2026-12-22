@@ -38,7 +38,10 @@ type Result struct {
 	To       string         `json:"to"`
 	Statuses map[string]int `json:"orders_by_status"`
 	NoSales  []NoSale       `json:"no_sales_products"`
-	Profit   *float64       `json:"profit"`
+	// Прибыль считается по товарам с известной себестоимостью; nil — она не указана ни у одного проданного.
+	Profit *float64 `json:"profit"`
+	// Сколько проданных штук в прибыль не вошло: у товара нет себестоимости.
+	ProfitMissing int `json:"profit_missing_units"`
 
 	Days        int          `json:"days"`
 	Revenue     float64      `json:"revenue"`
@@ -86,6 +89,20 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	if res.OrdersCount > 0 {
 		res.AvgCheck = res.Revenue / float64(res.OrdersCount)
+	}
+
+	// Скидка заказа делится между товарами пропорционально, как и в выручке по товарам.
+	err = h.pool.QueryRow(ctx, `SELECT
+			sum(quantity * (unit_price * share - cost)) FILTER (WHERE cost IS NOT NULL)::float8,
+			COALESCE(sum(quantity) FILTER (WHERE cost IS NULL), 0)::int
+		FROM (SELECT oi.quantity, oi.unit_price, COALESCE(oi.unit_cost, p.cost) AS cost,
+				CASE WHEN o.total_amount + o.discount_amount > 0 THEN o.total_amount / (o.total_amount + o.discount_amount) ELSE 0 END AS share
+			FROM order_items oi JOIN orders o ON o.id = oi.order_id JOIN products p ON p.id = oi.product_id
+			WHERE o.shop_id = $1 AND o.status <> 'cancelled' AND (o.payment_status = 'paid' OR o.total_amount = 0)
+				AND o.created_at >= $2 AND o.created_at < $3) sold`, shopID, from, until).Scan(&res.Profit, &res.ProfitMissing)
+	if err != nil {
+		httpx.Internal(w, err)
+		return
 	}
 
 	err = h.pool.QueryRow(ctx,

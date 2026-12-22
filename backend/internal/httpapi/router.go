@@ -19,6 +19,7 @@ import (
 	"shopai/internal/config"
 	"shopai/internal/docs"
 	"shopai/internal/httpx"
+	"shopai/internal/notify"
 	"shopai/internal/order"
 	"shopai/internal/payment"
 	"shopai/internal/promotion"
@@ -104,6 +105,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 	buyerH := buyer.NewHandler(pool)
 	reviewH := review.NewHandler(pool)
 	promotionH := promotion.NewHandler(pool)
+	inbox := notify.NewInbox(pool)
 
 	r.Get("/health", func(w http.ResponseWriter, req *http.Request) {
 		ctx, cancel := context.WithTimeout(req.Context(), 2*time.Second)
@@ -140,6 +142,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 
 		r.Get("/catalog/products", catalogH.PublicList)
 		r.Get("/catalog/products/{id}", catalogH.PublicGet)
+		r.Get("/catalog/products/{id}/related", catalogH.Related)
 		r.Get("/catalog/categories", catalogH.Categories)
 		r.With(assistantByIP).Post("/catalog/assistant", aiH.BuyerChat)
 		r.With(eventsByIP).Post("/catalog/events", analyticsH.Event)
@@ -209,6 +212,9 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 				r.Patch("/seller/orders/{id}/status", orderH.ChangeStatus)
 
 				r.Get("/seller/analytics", analyticsH.Get)
+				r.Get("/seller/stock-forecast", analyticsH.StockForecast)
+				r.Get("/seller/notifications", inbox.List)
+				r.Post("/seller/notifications/read", inbox.Read)
 
 				r.With(aiH.Quota).Post("/ai/description", aiH.Description)
 				r.With(aiH.Quota).Post("/ai/price", aiH.Price)
@@ -244,6 +250,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 				r.Patch("/admin/reviews/{id}", adminH.ModerateReview)
 				r.Get("/admin/complaints", adminH.Complaints)
 				r.Patch("/admin/complaints/{id}", adminH.ResolveComplaint)
+				r.Get("/admin/journal", adminH.Journal)
 				r.Get("/admin/collections", adminH.Collections)
 				r.Patch("/admin/collections/{id}", adminH.ModerateCollection)
 				r.Get("/admin/assistant-settings", adminH.AssistantSettings)

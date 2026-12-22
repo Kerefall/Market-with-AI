@@ -87,7 +87,7 @@ func expireOne(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration, s
 	if err = notify.Enqueue(ctx, tx, buyerEmail, subject, body); err != nil {
 		return id, err
 	}
-	if err = notifySeller(ctx, tx, shopID, func() (string, string) { return notify.OrderExpiredSeller(number) }); err != nil {
+	if err = notifySeller(ctx, tx, shopID, "order", func() (string, string) { return notify.OrderExpiredSeller(number) }); err != nil {
 		return id, err
 	}
 	if err = tx.Commit(ctx); err != nil {

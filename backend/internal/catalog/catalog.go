@@ -48,8 +48,10 @@ type Product struct {
 	Description   string  `json:"description"`
 	Price         float64 `json:"price"`
 	OriginalPrice float64 `json:"original_price,omitempty"`
-	Stock         int     `json:"stock"`
-	Status        string  `json:"status"` // pending | published | rejected
+	// Себестоимость заполняется только в ответах кабинета продавца (см. loadCosts).
+	Cost   *float64 `json:"cost,omitempty"`
+	Stock  int      `json:"stock"`
+	Status string   `json:"status"` // pending | published | rejected
 	// Причина отказа модератора, заполнена только у отклонённого товара.
 	RejectionReason string      `json:"rejection_reason,omitempty"`
 	IsHidden        bool        `json:"is_hidden"`
@@ -140,7 +142,11 @@ func (h *Handler) one(ctx context.Context, where string, args ...any) (*Product,
 }
 
 func (h *Handler) own(ctx context.Context, shopID, id int64) (*Product, error) {
-	return h.one(ctx, "p.id = $1 AND p.shop_id = $2 AND p.deleted_at IS NULL", id, shopID)
+	p, err := h.one(ctx, "p.id = $1 AND p.shop_id = $2 AND p.deleted_at IS NULL", id, shopID)
+	if err != nil {
+		return nil, err
+	}
+	return p, h.loadCosts(ctx, []*Product{p})
 }
 
 // ---------- Селлер ----------
@@ -159,11 +165,12 @@ type productInput struct {
 	Tags        *string    `json:"tags"`
 	Variants    *string    `json:"variants"`
 
-	CategoryID  *int64   `json:"category_id"`
-	Name        *string  `json:"name"`
-	Description *string  `json:"description"`
-	Price       *float64 `json:"price"`
-	Stock       *int     `json:"stock"`
+	CategoryID  *int64       `json:"category_id"`
+	Name        *string      `json:"name"`
+	Description *string      `json:"description"`
+	Price       *float64     `json:"price"`
+	Stock       *int         `json:"stock"`
+	Cost        optionalCost `json:"cost"`
 	// StockWas — остаток, который видел продавец: меняем на разницу, чтобы не потерять продажи за время правки.
 	StockWas *int `json:"stock_was"`
 
@@ -203,6 +210,9 @@ func (in *productInput) validate() string {
 	}
 	if in.Price != nil && (*in.Price < 0 || *in.Price > maxPrice) {
 		return "price must be between 0 and 1000000000"
+	}
+	if c := in.Cost.Value; c != nil && (*c < 0 || *c > maxPrice) {
+		return "cost must be between 0 and 1000000000"
 	}
 	if in.Stock != nil && (*in.Stock < 0 || *in.Stock > maxStock) {
 		return "stock must be between 0 and 1000000"
@@ -439,9 +449,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 
 	var id int64
 	err = tx.QueryRow(ctx,
-		`INSERT INTO products (shop_id, category_id, name, description, price, stock, sku, brand, details, tags, variants, status)
- VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7,''), COALESCE($8,''), COALESCE($9,''), COALESCE($10,''), COALESCE($11,''), COALESCE($12,'pending')) RETURNING id`,
-		shopID, in.CategoryID, *in.Name, desc, *in.Price, stock, in.SKU, in.Brand, in.Details, in.Tags, in.Variants, in.Status).Scan(&id)
+		`INSERT INTO products (shop_id, category_id, name, description, price, stock, sku, brand, details, tags, variants, status, cost)
+ VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7,''), COALESCE($8,''), COALESCE($9,''), COALESCE($10,''), COALESCE($11,''), COALESCE($12,'pending'), $13) RETURNING id`,
+		shopID, in.CategoryID, *in.Name, desc, *in.Price, stock, in.SKU, in.Brand, in.Details, in.Tags, in.Variants, in.Status, in.Cost.Value).Scan(&id)
 	if httpx.PgCode(err) == "23505" {
 		httpx.Error(w, http.StatusConflict, "sku already exists")
 		return
@@ -496,6 +506,9 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	q += " ORDER BY p.id DESC LIMIT $" + strconv.Itoa(len(args)-1) + " OFFSET $" + strconv.Itoa(len(args))
 
 	items, err := h.queryProducts(r.Context(), q, args...)
+	if err == nil {
+		err = h.loadCosts(r.Context(), items)
+	}
 	if err != nil {
 		httpx.Internal(w, err)
 		return
@@ -615,10 +628,11 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		   tags = COALESCE($11, tags),
 		   variants = COALESCE($12, variants),
 		   status = COALESCE($13, status),
+		   cost = CASE WHEN $15 THEN $16 ELSE cost END,
 		   content_version = content_version + CASE WHEN $14 THEN 1 ELSE 0 END,
 		   updated_at  = now()
 		 WHERE id = $1 AND shop_id = $2 AND deleted_at IS NULL`,
-		id, shopID, in.CategoryID, in.Name, in.Description, in.Price, in.Stock, in.SKU, in.Brand, in.Details, in.Tags, in.Variants, in.Status, changed)
+		id, shopID, in.CategoryID, in.Name, in.Description, in.Price, in.Stock, in.SKU, in.Brand, in.Details, in.Tags, in.Variants, in.Status, changed, in.Cost.Set, in.Cost.Value)
 	if httpx.PgCode(err) == "23505" {
 		httpx.Error(w, http.StatusConflict, "sku already exists")
 		return
@@ -722,6 +736,38 @@ func (h *Handler) SetStock(w http.ResponseWriter, r *http.Request) { h.updateSto
 const visible = shop.PublicProductSQL
 
 func (h *Handler) PublicList(w http.ResponseWriter, r *http.Request) {
+	res, err := h.search(r, strings.TrimSpace(r.URL.Query().Get("q")))
+	if err == nil && res.Total == 0 && res.query != "" {
+		// Ничего не нашлось: возможно, в запросе опечатка.
+		var fixed string
+		fixed, err = CorrectQuery(r.Context(), h.pool, int64(httpx.QueryInt(r, "shop_id", 0)), res.query)
+		if err == nil && fixed != "" {
+			var retry *searchResult
+			if retry, err = h.search(r, fixed); err == nil && retry.Total > 0 {
+				retry.CorrectedQuery = fixed
+				res = retry
+			}
+		}
+	}
+	if err != nil {
+		httpx.Internal(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, res)
+}
+
+type searchResult struct {
+	Items  []*Product `json:"items"`
+	Total  int        `json:"total"`
+	Limit  int        `json:"limit"`
+	Offset int        `json:"offset"`
+	// CorrectedQuery — запрос, по которому нашлись товары, если в исходном была опечатка.
+	CorrectedQuery string `json:"corrected_query,omitempty"`
+	query          string
+}
+
+// search ищет товары витрины по фильтрам запроса r и тексту q.
+func (h *Handler) search(r *http.Request, q string) (*searchResult, error) {
 	limit, offset := httpx.Paging(r)
 	qp := r.URL.Query()
 
@@ -736,7 +782,7 @@ func (h *Handler) PublicList(w http.ResponseWriter, r *http.Request) {
 		where = append(where, strings.ReplaceAll(cond, "?", "$"+strconv.Itoa(len(args))))
 	}
 	rank := ""
-	if q := strings.TrimSpace(qp.Get("q")); q != "" {
+	if q != "" {
 		// Морфология через search_vector; подстрока — для недонабранных слов и артикулов.
 		args = append(args, q, "%"+likeEscape(q)+"%")
 		tq := fmt.Sprintf("websearch_to_tsquery('russian', $%d)", len(args)-1)
@@ -778,8 +824,7 @@ func (h *Handler) PublicList(w http.ResponseWriter, r *http.Request) {
 	err := h.pool.QueryRow(r.Context(),
 		"SELECT COUNT(*) FROM products p JOIN shops s ON s.id = p.shop_id WHERE "+cond, args...).Scan(&total)
 	if err != nil {
-		httpx.Internal(w, err)
-		return
+		return nil, err
 	}
 	args = append(args, limit, offset)
 	items, err := h.queryProducts(r.Context(),
@@ -787,14 +832,12 @@ func (h *Handler) PublicList(w http.ResponseWriter, r *http.Request) {
 			" ORDER BY "+order+" LIMIT $"+strconv.Itoa(len(args)-1)+" OFFSET $"+strconv.Itoa(len(args)),
 		args...)
 	if err != nil {
-		httpx.Internal(w, err)
-		return
+		return nil, err
 	}
 	if err = h.publicPrices(r.Context(), items); err != nil {
-		httpx.Internal(w, err)
-		return
+		return nil, err
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
+	return &searchResult{Items: items, Total: total, Limit: limit, Offset: offset, query: q}, nil
 }
 
 func (h *Handler) PublicGet(w http.ResponseWriter, r *http.Request) {

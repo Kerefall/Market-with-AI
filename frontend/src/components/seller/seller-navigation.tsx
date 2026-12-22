@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { selectShop, useMarket } from "@/lib/market-store";
+import { Notifications } from "./notifications";
 import { PasswordChange } from "./password-change";
 
 const navigation = [
@@ -56,6 +57,7 @@ export function SellerNavigation() {
           <span>платформа продаж</span>
         </div>
       </Link>
+      <Notifications />
       <div className="seller-store-switch">
         <Link
           href={"/catalog/home" + (profile.id ? "?shop=" + profile.id : "")}

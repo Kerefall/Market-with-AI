@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"shopai/internal/catalog"
 	"shopai/internal/httpx"
 	"shopai/internal/ratelimit"
 )
@@ -289,6 +290,22 @@ func (h *Handler) buyerSearch(ctx context.Context, shopID int64, q buyerQuery) (
 			}
 			if hasMatch(items) {
 				return items, noteOverBudget, nil
+			}
+		}
+	}
+	// Возможно, в запросе опечатка: пробуем ещё раз с исправленными словами.
+	if q.words != "" {
+		fixed, err := catalog.CorrectQuery(ctx, h.pool, shopID, strings.ReplaceAll(q.words, " or ", " "))
+		if err != nil {
+			return nil, noteExact, err
+		}
+		if fixed != "" {
+			items, err := h.buyerProducts(ctx, shopID, strings.Join(strings.Fields(fixed), " or "), q, true)
+			if err != nil {
+				return nil, noteExact, err
+			}
+			if hasMatch(items) {
+				return items, noteExact, nil
 			}
 		}
 	}

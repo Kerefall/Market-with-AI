@@ -25,6 +25,8 @@ export type Product = {
   variants: string;
   tags: string;
   price: number;
+  // Видна только продавцу.
+  cost?: number;
   originalPrice?: number;
   stock: number;
   photo: string;
@@ -81,6 +83,7 @@ export type ApiProduct = {
   name: string;
   description: string;
   price: number;
+  cost?: number;
   original_price?: number;
   stock: number;
   status: Product["status"];
@@ -143,6 +146,7 @@ export type Analytics = {
   from?: string;
   to?: string;
   profit?: number | null;
+  profit_missing_units?: number;
   orders_by_status?: Record<string, number>;
   no_sales_products?: { id: number; name: string; category: string }[];
 
@@ -260,6 +264,7 @@ export function productFromApi(
     description: product.description,
     price: product.price,
     originalPrice: product.original_price,
+    cost: product.cost,
     stock: product.stock,
     status: product.status,
     isHidden: product.is_hidden,
@@ -519,6 +524,7 @@ export async function saveProduct(product: Product, initial?: Product) {
     )?.id,
     description: product.description,
     price: product.price,
+    cost: product.cost ?? null,
     stock: product.stock,
     ...(initial ? { stock_was: initial.stock } : {}),
     sku: product.sku ?? "",

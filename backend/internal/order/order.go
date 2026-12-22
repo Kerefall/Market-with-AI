@@ -392,8 +392,8 @@ func (h *Handler) create(ctx context.Context, in createInput) ([]*Order, error) 
 		for _, l := range byShop[sid] {
 			sold[l.productID] += l.qty
 			if _, err := tx.Exec(ctx,
-				`INSERT INTO order_items (order_id, product_id, product_name, quantity, unit_price,variant_id,variant_label)
-				 VALUES ($1, $2, $3, $4, $5,$6,$7)`, o.ID, l.productID, l.name, l.qty, l.price, l.variantID, l.variantLabel); err != nil {
+				`INSERT INTO order_items (order_id, product_id, product_name, quantity, unit_price,variant_id,variant_label,unit_cost)
+				 VALUES ($1, $2, $3, $4, $5,$6,$7,(SELECT cost FROM products WHERE id=$2))`, o.ID, l.productID, l.name, l.qty, l.price, l.variantID, l.variantLabel); err != nil {
 				return nil, err
 			}
 			if err := catalog.AdjustVariantStock(ctx, tx, l.productID, l.variantID, -l.qty); err != nil {
