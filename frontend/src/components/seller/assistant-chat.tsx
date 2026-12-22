@@ -17,8 +17,8 @@ type Conversation = { id: number; title: string; updated_at: string };
 type Message = { id?: number; role: "user" | "assistant"; content: string };
 const starters = [
   "Как идут продажи за неделю?",
-  "Много ли товаров заканчивается?",
-  "Как поднять продажи?",
+  "Какие товары заканчиваются?",
+  "Что лучше поставить на скидку?",
 ];
 export function AssistantChat({ compact = false }: { compact?: boolean }) {
   const { profile } = useMarket();
@@ -176,7 +176,7 @@ function ChatView({ compact }: { compact: boolean }) {
                   <p>Привет! Я Люся, ваш помощник по магазину. Вот что я умею:</p>
                   <ul>
                     <li>рассказать о заказах и выручке за неделю;</li>
-                    <li>подсказать, сколько товаров заканчивается;</li>
+                    <li>подсказать, что заканчивается и что продаётся лучше всего;</li>
                     <li>написать текст для товара или акции;</li>
                     <li>
                       в карточке товара — составить описание, в том числе по фото,

@@ -492,7 +492,7 @@ func (h *Handler) SellerList(w http.ResponseWriter, r *http.Request) {
 		q += " AND status = $" + strconv.Itoa(len(args))
 	}
 	args = append(args, limit, offset)
-	q += " ORDER BY id DESC LIMIT $" + strconv.Itoa(len(args)-1) + " OFFSET $" + strconv.Itoa(len(args))
+	q += " ORDER BY created_at DESC, id DESC LIMIT $" + strconv.Itoa(len(args)-1) + " OFFSET $" + strconv.Itoa(len(args))
 
 	rows, err := h.pool.Query(r.Context(), q, args...)
 	if err != nil {

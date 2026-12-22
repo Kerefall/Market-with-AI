@@ -12,7 +12,9 @@ import { AssistantChat } from "./assistant-chat";
 import { Panel } from "./seller-ui";
 
 export function Overview() {
-  const { ready, user } = useMarket();
+  const { ready, user, profile } = useMarket();
+  // Имя из профиля, а если его нет — название магазина: часть email в приветствии выглядит случайной.
+  const name = user?.display_name || profile.name;
   const [days, setDays] = useState(7);
   const { data: analytics, error, loading, refresh } = useSalesAnalytics(days);
   const stats = [
@@ -39,17 +41,19 @@ export function Overview() {
         month: "long",
         year: "numeric",
         timeZone: "Asia/Yekaterinburg",
-      }).format(new Date())
+      })
+        .format(new Date())
+        .replace(/\s*г\.$/, "")
     : "";
 
   return (
     <>
       <header className="mb-5">
-        <p className="seller-muted text-xs capitalize">
+        <p className="seller-muted text-xs first-letter:uppercase">
           {date || "Обзор магазина"}
         </p>
         <h1 className="mt-1 text-lg font-semibold text-primary">
-          Добрый день{user ? ", " + user.email.split("@")[0] : ""}
+          Добрый день{name ? ", " + name : ""}
         </h1>
         <p className="seller-description">
           Краткая сводка по вашему магазину за последние {days} дней
