@@ -109,6 +109,7 @@ func (h *Handler) priceStats(ctx context.Context, categoryID int64, productID *i
 		`SELECT COUNT(*), COALESCE(MIN(price), 0)::float8, COALESCE(AVG(price), 0)::float8, COALESCE(MAX(price), 0)::float8
 		 FROM products
 		 WHERE category_id = $1 AND status = 'published' AND deleted_at IS NULL AND NOT is_hidden
+		   AND EXISTS (SELECT 1 FROM shops s WHERE s.id = products.shop_id AND s.status = 'approved' AND seller_active(s.owner_id))
 		   AND ($2::bigint IS NULL OR id <> $2::bigint)
 		   AND ($3 = '' OR to_tsvector('russian', name) @@ websearch_to_tsquery('russian', $3))`,
 		categoryID, productID, words).Scan(&st.Count, &st.Min, &st.Avg, &st.Max)

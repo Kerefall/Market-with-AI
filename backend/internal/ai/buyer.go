@@ -319,7 +319,7 @@ func (h *Handler) buyerProducts(ctx context.Context, shopID int64, words string,
 		    p.search_vector || setweight(to_tsvector('russian', concat_ws(' ', c.name, parent.name)), 'B') AS vector
 		  FROM products p JOIN shops s ON s.id = p.shop_id LEFT JOIN categories c ON c.id = p.category_id
 		    LEFT JOIN categories parent ON parent.id = c.parent_id
-		  WHERE p.deleted_at IS NULL AND p.status = 'published' AND NOT p.is_hidden AND s.status = 'approved'
+		  WHERE p.deleted_at IS NULL AND p.status = 'published' AND NOT p.is_hidden AND s.status = 'approved' AND seller_active(s.owner_id)
 		    AND p.stock > 0 AND ($1::bigint = 0 OR p.shop_id = $1)
 		), ranked AS (
 		  SELECT *, vector @@ websearch_to_tsquery('russian', $2) OR id = ANY($3) AS matched,

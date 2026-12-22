@@ -35,7 +35,7 @@ func (h *Handler) DemoIntent(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 409, "order is cancelled")
 		return
 	}
-	if paid == "paid" {
+	if settled(paid) {
 		httpx.Error(w, 409, "order is already paid")
 		return
 	}
@@ -88,6 +88,10 @@ func (h *Handler) DemoComplete(w http.ResponseWriter, r *http.Request) {
 	}
 	if o.payStatus == "paid" {
 		httpx.JSON(w, 200, map[string]string{"payment_status": "paid"})
+		return
+	}
+	if settled(o.payStatus) {
+		httpx.Error(w, 409, "order is already paid")
 		return
 	}
 	if o.total <= 0 {

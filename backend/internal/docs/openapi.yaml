@@ -197,6 +197,11 @@ components:
     Product:
       type: object
       properties:
+        stock_was:
+          {
+            type: integer,
+            description: Остаток, который видел продавец. Тогда stock применяется как разница и продажи за время правки не теряются,
+          }
         sku: { type: string }
         brand: { type: string }
         details: { type: string }
@@ -506,9 +511,10 @@ paths:
                 display_name: { type: string, maxLength: 100 }
                 email: { type: string, format: email }
                 phone: { type: string, maxLength: 25 }
+                current_password: { type: string, description: Обязателен при смене email }
       responses:
         "200":
-          description: Обновлённый профиль
+          description: Обновлённый профиль. При смене email прежние сессии завершаются, а в ответе есть новый token.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/User" }
@@ -1434,6 +1440,11 @@ paths:
                     decision: { type: string, enum: [approved, rejected] },
                     reason:
                       { type: string, description: Обязательна при rejected },
+                    version:
+                      {
+                        type: integer,
+                        description: "content_version записи, которую видел администратор; если автор успел её изменить — 409",
+                      },
                   },
               }
       responses:
@@ -1459,6 +1470,11 @@ paths:
                     decision: { type: string, enum: [published, rejected] },
                     reason:
                       { type: string, description: Обязательна при rejected },
+                    version:
+                      {
+                        type: integer,
+                        description: "content_version записи, которую видел администратор; если автор успел её изменить — 409",
+                      },
                   },
               }
       responses:
@@ -1824,6 +1840,39 @@ paths:
       parameters: [{ $ref: "#/components/parameters/Id" }]
       responses:
         "200": { description: Успешно }
+
+  /api/admin/collections:
+    get:
+      tags: [Admin]
+      summary: Подборки магазинов на модерации
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, published, rejected] } }
+      responses:
+        "200": { description: Успешно }
+
+  /api/admin/collections/{id}:
+    patch:
+      tags: [Admin]
+      summary: Решение по подборке
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [published, rejected] }
+                reason: { type: string, description: Обязательна при rejected }
+                version: { type: integer, description: content_version просмотренной подборки }
+      responses:
+        "200": { description: Успешно }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Подборку изменили после просмотра }
 
   /api/admin/assistant-settings:
     get:

@@ -26,6 +26,7 @@ export function BuyerProfile() {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [email, setEmail] = useState<string>();
   useEffect(() => {
     if (!userId) return;
     const controller = new AbortController();
@@ -48,6 +49,7 @@ export function BuyerProfile() {
         body: JSON.stringify(Object.fromEntries(data)),
       });
       refresh();
+      setEmail(undefined);
       setMessage("Изменения сохранены.");
     } catch (e) {
       setError(
@@ -146,8 +148,26 @@ export function BuyerProfile() {
                 autoComplete="email"
                 maxLength={254}
                 defaultValue={user.email}
+                onChange={(event) => setEmail(event.target.value)}
               />
             </label>
+            {email !== undefined &&
+              email.trim().toLowerCase() !== user.email && (
+                <label>
+                  Текущий пароль
+                  <Input
+                    name="current_password"
+                    type="password"
+                    required
+                    autoComplete="current-password"
+                    maxLength={72}
+                  />
+                  <small className="shop-muted">
+                    Нужен для смены адреса, по которому вы входите. На других
+                    устройствах потребуется войти заново.
+                  </small>
+                </label>
+              )}
             <label>
               Телефон
               <Input

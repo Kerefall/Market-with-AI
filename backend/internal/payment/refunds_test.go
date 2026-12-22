@@ -160,7 +160,12 @@ func TestRefundUncertainResponseUsesSameRequest(t *testing.T) {
 	QueueRefund(ctx, tx, 1)
 	tx.Commit(ctx)
 	var requests int
+	lookup := "invalid provider response"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/payments/refund" {
+			fmt.Fprint(w, lookup)
+			return
+		}
 		requests++
 		if r.Header.Get("X-Request-ID") != "market-full-refund-123" {
 			t.Error("unstable request id")
@@ -178,14 +183,32 @@ func TestRefundUncertainResponseUsesSameRequest(t *testing.T) {
 	if requests != 2 {
 		t.Fatal("uncertain request not retried")
 	}
-	pool.Exec(ctx, "UPDATE payment_refunds SET first_attempt_at=now()-interval '1 hour'")
-	if _, err := h.ProcessRefund(ctx); err != nil {
-		t.Fatal(err)
+	// step запускает обработку, как будто первая попытка была age назад, и возвращает статус заказа.
+	step := func(age string) (state string) {
+		t.Helper()
+		pool.Exec(ctx, "UPDATE payment_refunds SET first_attempt_at=now()-$1::interval, next_attempt_at=now()", age)
+		if _, err := h.ProcessRefund(ctx); err != nil {
+			t.Fatal(err)
+		}
+		pool.QueryRow(ctx, "SELECT payment_status FROM orders WHERE id=1").Scan(&state)
+		return state
 	}
-	var state string
-	pool.QueryRow(ctx, "SELECT payment_status FROM orders WHERE id=1").Scan(&state)
-	if requests != 2 || state != "refund_failed" {
-		t.Fatalf("unsafe refund retry after idempotency window: requests=%d state=%s", requests, state)
+	// Провайдер помнит номер запроса час: позже вслепую повторять нельзя, ждём его ответа.
+	if state := step("1 hour"); requests != 2 || state != "refund_pending" {
+		t.Fatalf("повтор без проверки платежа: requests=%d state=%s", requests, state)
+	}
+	payment := `{"Success":true,"Model":{"TransactionId":123,"PublicId":"fixture-terminal","Amount":123.45,"Currency":"RUB","Status":"Completed","Refunded":%v}}`
+	lookup = fmt.Sprintf(payment, false)
+	if state := step("1 hour"); requests != 3 || state != "refund_pending" {
+		t.Fatalf("платёж не возвращён, нужен повтор: requests=%d state=%s", requests, state)
+	}
+	if state := step("25 hours"); requests != 3 || state != "refund_failed" {
+		t.Fatalf("через сутки нужен человек: requests=%d state=%s", requests, state)
+	}
+	pool.Exec(ctx, "UPDATE payment_refunds SET status='pending'")
+	lookup = fmt.Sprintf(payment, true)
+	if state := step("25 hours"); requests != 3 || state != "refunded" {
+		t.Fatalf("возврат уже выполнен: requests=%d state=%s", requests, state)
 	}
 }
 
@@ -260,5 +283,27 @@ func TestRefundNotificationRejectsUnverifiedResults(t *testing.T) {
 	pool.QueryRow(ctx, "SELECT payment_status FROM orders WHERE id=1").Scan(&status)
 	if status != "paid" {
 		t.Fatalf("invalid callback changed order: %s", status)
+	}
+}
+
+// Покупатель заплатил дважды: возвращается только лишний платёж, заказ остаётся оплаченным.
+func TestExtraPaymentRefundsOnlyItself(t *testing.T) {
+	pool, h := refundFixture(t)
+	ctx := context.Background()
+	pool.Exec(ctx, "UPDATE orders SET status='new', payment_status='paid' WHERE id=1")
+	o := &orderRow{id: 1, total: 123.45, status: "new", payStatus: "paid"}
+	// Повтор уведомления о первом платеже ничего не меняет, второй платёж — лишний.
+	for _, tx := range []string{"123", "124", "124"} {
+		if err := h.record(ctx, o, tx, 123.45, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var state, refunded string
+	pool.QueryRow(ctx, "SELECT payment_status FROM orders WHERE id=1").Scan(&state)
+	if err := pool.QueryRow(ctx, "SELECT string_agg(p.provider_tx_id, ',') FROM payment_refunds r JOIN payments p ON p.id=r.payment_id").Scan(&refunded); err != nil {
+		t.Fatal(err)
+	}
+	if state != "paid" || refunded != "124" {
+		t.Fatalf("статус %s, к возврату %q", state, refunded)
 	}
 }

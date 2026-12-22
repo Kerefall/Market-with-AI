@@ -69,7 +69,7 @@ func TestClientIPKeyBehindProxyWithoutIP(t *testing.T) {
 func TestLoginEmailKeyKeepsBody(t *testing.T) {
 	body := `{"email":"  Seller@Shop.Test ","password":"x"}`
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
-	if key := loginEmailKey(req); key != "email:seller@shop.test" {
+	if key := bodyEmailKey("email")(req); key != "email:seller@shop.test" {
 		t.Fatalf("key = %q", key)
 	}
 	rest, _ := io.ReadAll(req.Body)
@@ -78,7 +78,7 @@ func TestLoginEmailKeyKeepsBody(t *testing.T) {
 	}
 
 	bad := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("not json"))
-	if key := loginEmailKey(bad); key != "" {
+	if key := bodyEmailKey("email")(bad); key != "" {
 		t.Fatalf("для невалидного JSON ключ должен быть пустым, got %q", key)
 	}
 }

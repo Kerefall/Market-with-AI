@@ -1,0 +1,11 @@
+DROP INDEX IF EXISTS idx_uploads_user, idx_moderation_product, idx_moderation_shop;
+ALTER TABLE uploads DROP COLUMN IF EXISTS user_id;
+DROP FUNCTION IF EXISTS seller_active(BIGINT);
+DELETE FROM moderation_records WHERE shop_id IS NULL AND product_id IS NULL;
+ALTER TABLE moderation_records DROP CONSTRAINT IF EXISTS moderation_records_check;
+ALTER TABLE moderation_records DROP COLUMN IF EXISTS review_id, DROP COLUMN IF EXISTS collection_id, DROP COLUMN IF EXISTS user_id;
+ALTER TABLE moderation_records ADD CONSTRAINT moderation_records_check CHECK (shop_id IS NOT NULL OR product_id IS NOT NULL);
+ALTER TABLE shop_collections DROP COLUMN IF EXISTS status, DROP COLUMN IF EXISTS reason, DROP COLUMN IF EXISTS content_version;
+ALTER TABLE shops DROP COLUMN IF EXISTS content_version, DROP COLUMN IF EXISTS pending_changes, DROP COLUMN IF EXISTS changes_reason;
+ALTER TABLE products DROP COLUMN IF EXISTS content_version;
+ALTER TABLE reviews DROP COLUMN IF EXISTS content_version;

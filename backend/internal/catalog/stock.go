@@ -122,6 +122,10 @@ func (h *Handler) updateStock(w http.ResponseWriter, r *http.Request, absolute b
 		in.Kind = "adjustment"
 	}
 	stock := old + delta
+	if len(variants) > 0 && delta > 0 && stock > maxStock {
+		httpx.Error(w, 400, "invalid stock")
+		return
+	}
 	if stock < 0 || stock > 2147483647 {
 		httpx.Error(w, 409, "not enough stock")
 		return

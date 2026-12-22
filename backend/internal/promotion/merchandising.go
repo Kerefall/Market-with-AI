@@ -86,7 +86,7 @@ func (h *Handler) saveMerchandise(w http.ResponseWriter, r *http.Request, discou
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" || utf8.RuneCountInString(in.Name) > 100 || utf8.RuneCountInString(in.Description) > 1000 || len(in.ProductIDs) < 1 || len(in.ProductIDs) > 200 || (in.Cover != "" && !strings.HasPrefix(in.Cover, "/api/uploads/") && !strings.HasPrefix(in.Cover, "https://") && !strings.HasPrefix(in.Cover, "http://")) {
+	if in.Name == "" || utf8.RuneCountInString(in.Name) > 100 || utf8.RuneCountInString(in.Description) > 1000 || len(in.ProductIDs) < 1 || len(in.ProductIDs) > 200 || len(in.Cover) > 300 {
 		httpx.Error(w, 400, "invalid merchandising fields")
 		return
 	}
@@ -101,6 +101,7 @@ func (h *Handler) saveMerchandise(w http.ResponseWriter, r *http.Request, discou
 	}
 	defer tx.Rollback(r.Context())
 	var id int64
+	var oldCover string
 	if r.Method != http.MethodPost {
 		var valid bool
 		id, valid = httpx.IDParam(w, r, "id")
@@ -113,10 +114,17 @@ func (h *Handler) saveMerchandise(w http.ResponseWriter, r *http.Request, discou
 			httpx.Error(w, 404, "promotion not found")
 			return
 		}
+		if err == nil && !discount {
+			err = tx.QueryRow(r.Context(), "SELECT cover_image_url FROM shop_collections WHERE id=$1", id).Scan(&oldCover)
+		}
 		if err != nil {
 			httpx.Internal(w, err)
 			return
 		}
+	}
+	if !discount && in.Cover != oldCover && !shop.ValidImageURL(in.Cover) {
+		httpx.Error(w, 400, "image must be uploaded to the site")
+		return
 	}
 	var count int
 	if err = tx.QueryRow(r.Context(), "SELECT count(*) FROM products WHERE shop_id=$1 AND id=ANY($2) AND deleted_at IS NULL", sid, in.ProductIDs).Scan(&count); err != nil {
@@ -142,7 +150,11 @@ func (h *Handler) saveMerchandise(w http.ResponseWriter, r *http.Request, discou
 		if discount {
 			err = tx.QueryRow(r.Context(), "UPDATE product_discounts SET name=$3,discount_percent=$4,starts_at=$5,ends_at=$6,active=$7 WHERE id=$1 AND shop_id=$2 RETURNING id", id, sid, in.Name, in.Percent, in.Starts, in.Ends, in.Active).Scan(&id)
 		} else {
-			err = tx.QueryRow(r.Context(), "UPDATE shop_collections SET name=$3,description=$4,cover_image_url=$5,active=$6 WHERE id=$1 AND shop_id=$2 RETURNING id", id, sid, in.Name, in.Description, in.Cover, in.Active).Scan(&id)
+			err = tx.QueryRow(r.Context(), `UPDATE shop_collections SET name=$3,description=$4,cover_image_url=$5,active=$6,
+			 status=CASE WHEN (name,description,cover_image_url) IS DISTINCT FROM ($3::text,$4::text,$5::text) THEN 'pending' ELSE status END,
+			 reason=CASE WHEN (name,description,cover_image_url) IS DISTINCT FROM ($3::text,$4::text,$5::text) THEN '' ELSE reason END,
+			 content_version=content_version+CASE WHEN (name,description,cover_image_url) IS DISTINCT FROM ($3::text,$4::text,$5::text) THEN 1 ELSE 0 END
+			 WHERE id=$1 AND shop_id=$2 RETURNING id`, id, sid, in.Name, in.Description, in.Cover, in.Active).Scan(&id)
 		}
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -208,7 +220,7 @@ func (h *Handler) PublicCollections(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := h.pool.Query(r.Context(), `SELECT c.id,c.name,c.description,COALESCE(NULLIF(c.cover_image_url,''),(SELECT im.url FROM shop_collection_items ci JOIN products p ON p.id=ci.product_id JOIN product_images im ON im.product_id=p.id WHERE ci.collection_id=c.id AND p.status='published' AND NOT p.is_hidden AND p.deleted_at IS NULL ORDER BY ci.sort_order,im.sort_order,im.id LIMIT 1),''),
  (SELECT count(*) FROM shop_collection_items ci JOIN products p ON p.id=ci.product_id WHERE ci.collection_id=c.id AND p.status='published' AND NOT p.is_hidden AND p.deleted_at IS NULL)
- FROM shop_collections c JOIN shops s ON s.id=c.shop_id WHERE c.shop_id=$1 AND c.active AND s.status='approved' ORDER BY c.id`, sid)
+ FROM shop_collections c JOIN shops s ON s.id=c.shop_id WHERE c.shop_id=$1 AND c.active AND c.status='published' AND s.status='approved' AND seller_active(s.owner_id) ORDER BY c.id`, sid)
 	if err != nil {
 		httpx.Internal(w, err)
 		return

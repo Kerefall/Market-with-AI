@@ -21,7 +21,7 @@
 | API | `ADMIN_PASSWORD` | пароль для `admin@shop.test` |
 | API | `APP_URL`, `CORS_ORIGIN` | адрес сайта |
 | API | `CLOUDPAYMENTS_PUBLIC_DEMO` | `true` — учебная оплата |
-| API | `IP_RATE_LIMIT` | `off`: до API доходит адрес сайта, а не посетителя |
+| API | `IP_RATE_LIMIT` | `off`: до API доходит адрес сайта, а не посетителя. На Vercel сайт передаёт настоящий адрес с секретом `CRON_SECRET`, и лимиты по IP работают даже при `off` |
 | API | `BREVO_API_KEY`, `SMTP_FROM`, `LLM_API_URL`, `LLM_API_KEY`, `LLM_MODEL` | по желанию |
 | сайт | `BACKEND_URL` | адрес API |
 | оба | `CRON_SECRET` | одна и та же случайная строка от 16 символов |

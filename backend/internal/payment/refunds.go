@@ -39,8 +39,21 @@ func QueueRefund(ctx context.Context, tx pgx.Tx, orderID int64) error {
 	return updateRefundStatus(ctx, tx, orderID)
 }
 
+// queuePaymentRefund возвращает одну лишнюю оплату, не трогая основную.
+func queuePaymentRefund(ctx context.Context, tx pgx.Tx, orderID int64, providerTxID string) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO payment_refunds(payment_id,order_id,amount)
+	 SELECT id,order_id,amount FROM payments WHERE order_id=$1 AND provider_tx_id=$2 AND status='success' AND amount>0
+	 ON CONFLICT(payment_id) DO NOTHING`, orderID, providerTxID); err != nil {
+		return err
+	}
+	return updateRefundStatus(ctx, tx, orderID)
+}
+
+// updateRefundStatus: пока есть успешная оплата без возврата, заказ остаётся оплаченным.
 func updateRefundStatus(ctx context.Context, tx pgx.Tx, orderID int64) error {
 	_, err := tx.Exec(ctx, `UPDATE orders SET payment_status=CASE
+	 WHEN EXISTS(SELECT 1 FROM payments p WHERE p.order_id=$1 AND p.status='success' AND p.amount>0
+	   AND NOT EXISTS(SELECT 1 FROM payment_refunds r WHERE r.payment_id=p.id)) THEN 'paid'
 	 WHEN EXISTS(SELECT 1 FROM payment_refunds WHERE order_id=$1 AND status='needs_review') THEN 'refund_failed'
 	 WHEN EXISTS(SELECT 1 FROM payment_refunds WHERE order_id=$1 AND status<>'succeeded') THEN 'refund_pending'
 	 ELSE 'refunded' END WHERE id=$1`, orderID)
@@ -99,8 +112,6 @@ func (h *Handler) ProcessRefund(ctx context.Context) (bool, error) {
 		status = "succeeded"
 	case j.Provider != "cloudpayments" || !h.enabled():
 		status, message = "needs_review", "Возврат требует проверки: платёжный терминал недоступен."
-	case j.Status == "submitted" && time.Since(j.FirstAttempt) > 24*time.Hour:
-		status, message = "needs_review", "Платёжный сервис не подтвердил возврат. Проверьте транзакцию в CloudPayments."
 	case j.Status == "submitted":
 		id, _ := strconv.ParseInt(j.RefundID, 10, 64)
 		var t *transaction
@@ -117,16 +128,37 @@ func (h *Handler) ProcessRefund(ctx context.Context) (bool, error) {
 		} else {
 			status = "submitted"
 		}
-	case time.Since(j.FirstAttempt) > 45*time.Minute:
-		// Кэш X-Request-ID у провайдера хранится час: после неопределённого ответа не отправляем новый возврат.
-		status, message = "needs_review", "Не удалось подтвердить возврат. Проверьте транзакцию в CloudPayments."
+		// Сначала спрашиваем статус и только потом сдаёмся: обработчик мог долго не запускаться.
+		if status == "submitted" && time.Since(j.FirstAttempt) > 24*time.Hour {
+			status, message, err = "needs_review", "Платёжный сервис не подтвердил возврат. Проверьте транзакцию в CloudPayments.", nil
+		}
 	default:
-		var rejected bool
-		refundID, rejected, err = h.requestRefund(ctx, j)
-		if rejected {
-			status, message = "needs_review", "Платёжный сервис отклонил возврат. Проверьте транзакцию в CloudPayments."
-		} else if err == nil {
-			status = "submitted"
+		// Кэш X-Request-ID у провайдера хранится час. Позже возврат повторяем, только если
+		// провайдер подтверждает, что исходный платёж ещё не возвращён.
+		send := true
+		if time.Since(j.FirstAttempt) > 45*time.Minute {
+			id, _ := strconv.ParseInt(j.PaymentID, 10, 64)
+			var t *transaction
+			t, err = h.lookup(ctx, "", id)
+			known := err == nil && t != nil && t.ID == id && t.PublicID == h.publicID
+			switch {
+			case known && t.Refunded:
+				status, send = "succeeded", false
+			case known && t.Status == "Completed" && time.Since(j.FirstAttempt) <= 24*time.Hour:
+			case err != nil && time.Since(j.FirstAttempt) <= 24*time.Hour:
+				send = false
+			default:
+				status, message, send, err = "needs_review", "Не удалось подтвердить возврат. Проверьте транзакцию в CloudPayments.", false, nil
+			}
+		}
+		if send {
+			var rejected bool
+			refundID, rejected, err = h.requestRefund(ctx, j)
+			if rejected {
+				status, message = "needs_review", "Платёжный сервис отклонил возврат. Проверьте транзакцию в CloudPayments."
+			} else if err == nil {
+				status = "submitted"
+			}
 		}
 	}
 	if err != nil {

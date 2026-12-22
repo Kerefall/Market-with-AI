@@ -1,11 +1,11 @@
 "use client";
 import { SelectField } from "@/components/ui/select";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { DropdownMenu } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { formatPrice } from "@/lib/market-store";
 import {
   Badge,
@@ -34,6 +34,30 @@ type Item = {
   sku?: string;
   images?: { url: string }[];
   attributes?: { name: string; value: string }[];
+  details?: string;
+  brand?: string;
+  tags?: string;
+  variants?: string;
+  variant_rows?: {
+    id: string;
+    color: string;
+    size: string;
+    price: number;
+    stock: number;
+  }[];
+  // Версия содержимого, которую видит администратор: решение по устаревшей версии API отклонит.
+  content_version?: number;
+  pending_changes?: Record<string, string> | null;
+  last_decision?: { decision: string; reason: string; created_at: string } | null;
+  reason?: string;
+  owner_blocked?: boolean;
+  logo_url?: string;
+  hero_image_url?: string;
+  footer_image_url?: string;
+  cover_image_url?: string;
+  legal_form?: string;
+  bank_account?: string;
+  contacts?: string;
   owner_email?: string;
   phone?: string;
   legal_name?: string;
@@ -44,6 +68,30 @@ type Item = {
   body?: string;
   author?: string;
   product_name?: string;
+};
+const shopFields: [keyof Item, string][] = [
+  ["name", "Название"],
+  ["description", "Описание"],
+  ["phone", "Телефон"],
+  ["email", "Почта магазина"],
+  ["address", "Адрес"],
+  ["contacts", "Контакты"],
+  ["legal_form", "Форма"],
+  ["legal_name", "Юридическое название"],
+  ["tax_id", "ИНН"],
+  ["bank_account", "Расчётный счёт"],
+];
+const shopImages: [keyof Item, string][] = [
+  ["logo_url", "Логотип"],
+  ["hero_image_url", "Картинка на главной"],
+  ["footer_image_url", "Картинка в нижнем блоке"],
+];
+const decisionNames: Record<string, string> = {
+  approved: "одобрено",
+  published: "одобрено",
+  rejected: "отклонено",
+  changes_rejected: "изменения отклонены",
+  blocked: "заблокировано",
 };
 const titles: Record<string, string> = {
   moderation: "Модерация",
@@ -86,19 +134,23 @@ export function AdminPanel({ section }: { section: string }) {
   const [notice, setNotice] = useState("");
   const resource =
     section === "moderation"
-      ? tab === "products"
-        ? "products"
-        : "shops"
+      ? tab
       : section;
+  // Ответ для прежней вкладки не должен попасть в новую.
+  const current = useRef(resource);
+  useEffect(() => {
+    current.current = resource;
+  }, [resource]);
   const load = useCallback(async () => {
     if (section === "assistant") return;
     try {
       const data = await all<Item>("/admin/" + resource);
-      setItems(data);
+      if (current.current === resource) setItems(data);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось загрузить данные.");
-    } finally {
-      setLoading(false);
+      if (current.current === resource)
+        setError(
+          e instanceof Error ? e.message : "Не удалось загрузить данные.",
+        );
     }
   }, [resource, section]);
   useEffect(() => {
@@ -124,6 +176,7 @@ export function AdminPanel({ section }: { section: string }) {
     setError("");
     try {
       const reason = String(data.get("reason") ?? "").trim();
+      const version = selected.content_version;
       if (resource === "users")
         await api("/admin/users/" + selected.id, {
           method: "PATCH",
@@ -132,20 +185,20 @@ export function AdminPanel({ section }: { section: string }) {
             is_blocked: data.get("blocked") === "on",
           }),
         });
-      else if (resource === "reviews")
-        await api("/admin/reviews/" + selected.id, {
+      else if (resource === "reviews" || resource === "collections")
+        await api("/admin/" + resource + "/" + selected.id, {
           method: "PATCH",
-          body: JSON.stringify({ status: decision, reason }),
+          body: JSON.stringify({ status: decision, reason, version }),
         });
       else if (resource === "shops" && section === "shops")
         await api("/admin/shops/" + selected.id + "/status", {
           method: "PATCH",
-          body: JSON.stringify({ status: decision, reason }),
+          body: JSON.stringify({ status: decision, reason, version }),
         });
       else
         await api("/admin/" + resource + "/" + selected.id + "/moderate", {
           method: "POST",
-          body: JSON.stringify({ decision, reason }),
+          body: JSON.stringify({ decision, reason, version }),
         });
       setSelected(null);
       setNotice("Изменения сохранены.");
@@ -154,6 +207,11 @@ export function AdminPanel({ section }: { section: string }) {
       setError(
         e instanceof Error ? e.message : "Не удалось сохранить решение.",
       );
+      if (e instanceof ApiError && e.status === 409) {
+        // Автор изменил запись: закрываем старую версию и показываем свежую.
+        setSelected(null);
+        await load();
+      }
     } finally {
       setPending(false);
     }
@@ -183,7 +241,9 @@ export function AdminPanel({ section }: { section: string }) {
   );
   function open(item: Item, next = "") {
     setSelected(item);
-    setDecision(next || item.status || "");
+    setDecision(
+      next || (item.status === "pending" || item.pending_changes ? "" : (item.status ?? "")),
+    );
     setError("");
   }
   return (
@@ -212,14 +272,21 @@ export function AdminPanel({ section }: { section: string }) {
             >
               {[
                 ["products", "Карточки товаров"],
-                ["shops", "Новые продавцы"],
+                ["shops", "Магазины"],
+                ["collections", "Подборки"],
               ].map(([value, label]) => (
                 <button
                   key={value}
                   aria-pressed={tab === value}
                   onClick={() => {
+                    if (value === tab) return;
                     setTab(value);
                     setStatus("");
+                    setItems([]);
+                    setSelected(null);
+                    setError("");
+                    setNotice("");
+                    setLoading(true);
                   }}
                 >
                   {label}
@@ -253,7 +320,7 @@ export function AdminPanel({ section }: { section: string }) {
                       ? ["pending", "published", "rejected", "draft"].includes(
                           key,
                         )
-                      : resource === "reviews"
+                      : resource === "reviews" || resource === "collections"
                         ? ["pending", "published", "rejected"].includes(key)
                         : [
                             "pending",
@@ -295,6 +362,8 @@ export function AdminPanel({ section }: { section: string }) {
                       ]
                     : resource === "reviews"
                       ? ["Товар", "Автор", "Оценка", "Отзыв", "Статус", ""]
+                      : resource === "collections"
+                        ? ["Подборка", "Магазин", "Товары", "Создана", "Статус", ""]
                       : [
                           "Магазин",
                           "Владелец",
@@ -351,12 +420,24 @@ export function AdminPanel({ section }: { section: string }) {
                       <td>{item.rating} / 5</td>
                       <td className="admin-review-text">{item.body}</td>
                     </>
+                  ) : resource === "collections" ? (
+                    <>
+                      <td>
+                        <button onClick={() => open(item)}>{item.name}</button>
+                      </td>
+                      <td>{item.shop_name}</td>
+                      <td>{item.products_count}</td>
+                      <td>{date(item.created_at)}</td>
+                    </>
                   ) : (
                     <>
                       <td>
                         <button onClick={() => open(item)}>{item.name}</button>
                       </td>
-                      <td>{item.owner_email}</td>
+                      <td>
+                        {item.owner_email}
+                        {item.owner_blocked && " (заблокирован)"}
+                      </td>
                       <td>{item.products_count}</td>
                       <td>{date(item.created_at)}</td>
                     </>
@@ -368,7 +449,7 @@ export function AdminPanel({ section }: { section: string }) {
                         item.status === "rejected" ||
                         item.status === "blocked"
                           ? "gray"
-                          : item.status === "pending"
+                          : item.status === "pending" || item.pending_changes
                             ? "orange"
                             : "green"
                       }
@@ -377,7 +458,9 @@ export function AdminPanel({ section }: { section: string }) {
                         ? item.is_blocked
                           ? "Заблокирован"
                           : "Активен"
-                        : (statusNames[item.status ?? ""] ?? item.status)}
+                        : item.status === "approved" && item.pending_changes
+                          ? "Есть изменения"
+                          : (statusNames[item.status ?? ""] ?? item.status)}
                     </Badge>
                   </td>
                   <td>
@@ -394,7 +477,7 @@ export function AdminPanel({ section }: { section: string }) {
                           ? "Управление доступом"
                           : "Открыть"}
                       </DropdownMenu.Item>
-                      {resource !== "users" && (
+                      {resource !== "users" && item.status !== "draft" && (
                         <>
                           <DropdownMenu.Item
                             className="seller-menu-item"
@@ -451,7 +534,9 @@ export function AdminPanel({ section }: { section: string }) {
               ? "Проверка магазина"
               : resource === "users"
                 ? "Доступ пользователя"
-                : "Проверка отзыва"
+                : resource === "collections"
+                  ? "Проверка подборки"
+                  : "Проверка отзыва"
         }
         description={
           selected?.name ?? selected?.email ?? selected?.product_name ?? ""
@@ -470,7 +555,17 @@ export function AdminPanel({ section }: { section: string }) {
                     />
                   ))}
                 </div>
-                <p>{selected.description}</p>
+                <p className="whitespace-pre-line break-words">
+                  {selected.description || "Описания нет"}
+                </p>
+                {selected.details && (
+                  <div>
+                    <h3 className="font-medium">Подробное описание</h3>
+                    <p className="whitespace-pre-line break-words">
+                      {selected.details}
+                    </p>
+                  </div>
+                )}
                 <dl className="admin-detail-list">
                   <div>
                     <dt>Цена</dt>
@@ -484,6 +579,33 @@ export function AdminPanel({ section }: { section: string }) {
                     <dt>Артикул</dt>
                     <dd>{selected.sku || "Не указан"}</dd>
                   </div>
+                  {[
+                    ["Магазин", selected.shop_name],
+                    ["Категория", selected.category_name],
+                    ["Бренд", selected.brand],
+                    ["Теги", selected.tags],
+                    [
+                      "Варианты",
+                      selected.variant_rows?.length
+                        ? selected.variant_rows
+                            .map(
+                              (row) =>
+                                [row.color, row.size].filter(Boolean).join(" ") +
+                                " — " +
+                                formatPrice(row.price) +
+                                ", " +
+                                row.stock +
+                                " шт.",
+                            )
+                            .join("; ")
+                        : selected.variants,
+                    ],
+                  ].map(([label, value]) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>{value || "Не указано"}</dd>
+                    </div>
+                  ))}
                   {selected.attributes?.map((attr, i) => (
                     <div key={i}>
                       <dt>{attr.name}</dt>
@@ -494,21 +616,57 @@ export function AdminPanel({ section }: { section: string }) {
               </>
             )}
             {resource === "shops" && (
-              <dl className="admin-detail-list">
-                {[
-                  ["Владелец", selected.owner_email],
-                  ["Телефон", selected.phone],
-                  ["Юридическое название", selected.legal_name],
-                  ["ИНН", selected.tax_id],
-                  ["Адрес", selected.address],
-                  ["Описание", selected.description],
-                ].map(([label, value]) => (
-                  <div key={label}>
-                    <dt>{label}</dt>
-                    <dd>{value || "Не указано"}</dd>
+              <>
+                {selected.pending_changes && (
+                  <p className="rounded-lg border p-3">
+                    Продавец изменил профиль. Покупатели видят прежнюю версию,
+                    новая отмечена словом «Станет».
+                  </p>
+                )}
+                <div className="admin-product-images">
+                  {shopImages.map(([key, label]) => {
+                    const before = String(selected[key] ?? "");
+                    const after = selected.pending_changes?.[key];
+                    return [before, after].map(
+                      (url, i) =>
+                        url && (
+                          <figure key={key + i}>
+                            <ProductThumbnail photo={url} name={label} />
+                            <figcaption className="seller-muted text-xs">
+                              {label}
+                              {i === 1 && " (станет)"}
+                            </figcaption>
+                          </figure>
+                        ),
+                    );
+                  })}
+                </div>
+                <dl className="admin-detail-list">
+                  <div>
+                    <dt>Владелец</dt>
+                    <dd>
+                      {selected.owner_email}
+                      {selected.owner_blocked && " (заблокирован)"}
+                    </dd>
                   </div>
-                ))}
-              </dl>
+                  {shopFields.map(([key, label]) => {
+                    const after = selected.pending_changes?.[key];
+                    return (
+                      <div key={key}>
+                        <dt>{label}</dt>
+                        <dd className="whitespace-pre-line">
+                          {String(selected[key] || "Не указано")}
+                          {after !== undefined && (
+                            <strong className="block">
+                              Станет: {after || "пусто"}
+                            </strong>
+                          )}
+                        </dd>
+                      </div>
+                    );
+                  })}
+                </dl>
+              </>
             )}
             {resource === "reviews" && (
               <p>
@@ -517,6 +675,36 @@ export function AdminPanel({ section }: { section: string }) {
                 {selected.body}
               </p>
             )}
+            {resource === "collections" && (
+              <>
+                {selected.cover_image_url && (
+                  <div className="admin-product-images">
+                    <ProductThumbnail
+                      photo={selected.cover_image_url}
+                      name="Обложка"
+                    />
+                  </div>
+                )}
+                <p className="whitespace-pre-line break-words">
+                  {selected.description || "Описания нет"}
+                </p>
+              </>
+            )}
+            {selected.last_decision && (
+              <p className="seller-muted">
+                Прошлое решение: {date(selected.last_decision.created_at)},{" "}
+                {decisionNames[selected.last_decision.decision] ??
+                  selected.last_decision.decision}
+                {selected.last_decision.reason &&
+                  ". Причина: " + selected.last_decision.reason}
+              </p>
+            )}
+            {(resource === "reviews" || resource === "collections") &&
+              selected.reason && (
+                <p className="seller-muted">
+                  Прошлая причина отказа: {selected.reason}
+                </p>
+              )}
             {resource === "users" ? (
               <>
                 <label className="seller-field">
@@ -556,11 +744,16 @@ export function AdminPanel({ section }: { section: string }) {
                     >
                       Одобрить
                     </option>
-                    <option
-                      value={section === "shops" ? "blocked" : "rejected"}
-                    >
-                      {section === "shops" ? "Заблокировать" : "Отклонить"}
-                    </option>
+                    {(section !== "shops" || selected.pending_changes) && (
+                      <option value="rejected">
+                        {selected.pending_changes
+                          ? "Отклонить изменения"
+                          : "Отклонить"}
+                      </option>
+                    )}
+                    {section === "shops" && (
+                      <option value="blocked">Заблокировать</option>
+                    )}
                   </SelectField>
                 </label>
                 {["rejected", "blocked"].includes(decision) && (
@@ -640,7 +833,7 @@ function AssistantSettings() {
       )}
       {settings ? (
         <form onSubmit={save} className="admin-settings">
-          <Panel title="Лимит запросов">
+          <Panel title="Системный промпт">
             <div className="seller-panel-body">
               <label className="seller-field">
                 Системный промпт

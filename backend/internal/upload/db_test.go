@@ -46,7 +46,7 @@ func TestUploadStoredInDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = pool.Exec(ctx, string(sql)); err != nil {
+	if _, err = pool.Exec(ctx, string(sql)+"; ALTER TABLE uploads ADD COLUMN user_id BIGINT"); err != nil {
 		t.Fatal(err)
 	}
 

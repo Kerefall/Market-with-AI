@@ -41,7 +41,7 @@ call GET "/api/catalog/products?limit=3" 200 | jq -c '{total, names: [.items[].n
 
 echo "== создать товар"
 PID=$(call POST /api/seller/products 201 \
-  '{"name":"Тестовая лопата","price":1200,"stock":5,"category_id":5,"images":["https://placehold.co/600"],"attributes":[{"name":"Материал","value":"сталь"}]}' \
+  '{"name":"Тестовая лопата","price":1200,"stock":5,"category_id":5,"images":["/images/lucy-robot.png"],"attributes":[{"name":"Материал","value":"сталь"}]}' \
   "$AUTH" | jq -r .id)
 echo "product id: $PID"
 

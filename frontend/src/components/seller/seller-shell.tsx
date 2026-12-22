@@ -13,11 +13,12 @@ export function SellerShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const { user, ready, error, refresh, hasShop } = useMarket();
   useEffect(() => {
-    if (ready && !user && !error) router.replace("/login?next=" + encodeURIComponent(pathname));
+    if (ready && user && user.role !== "seller")
+      router.replace(user.role === "admin" ? "/admin/moderation" : "/catalog/profile");
+    else if (ready && !user && !error) router.replace("/login?next=" + encodeURIComponent(pathname));
   }, [ready, user, error, pathname, router]);
   if (error) return <div className="seller-app p-8" role="alert"><p>{error}</p><Button onClick={refresh} className="mt-4">Повторить</Button></div>;
-  if (!ready || !user) return <div className="seller-app p-8" role="status">Загрузка кабинета...</div>;
-  if (user.role !== "seller") return <div className="seller-app p-8"><p>Кабинет доступен только продавцам.</p><Link href="/login" className="underline">Ко входу</Link></div>;
+  if (!ready || !user || user.role !== "seller") return <div className="seller-app p-8" role="status">Загрузка кабинета...</div>;
   const isProductForm =
     pathname === "/seller/products/new" || pathname.endsWith("/edit");
   return (

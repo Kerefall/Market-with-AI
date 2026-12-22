@@ -2,84 +2,16 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/http/httptest"
-	"os"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"shopai/internal/config"
-	"shopai/migrations"
 )
 
 func TestStoreMerchandisingFlow(t *testing.T) {
-	url := os.Getenv("PAYMENT_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("PAYMENT_TEST_DATABASE_URL не задан")
-	}
+	pool, call := apiFixture(t, &config.Config{JWTSecret: "merchandising-fixture-secret-32", CORSOrigin: "*"})
 	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer admin.Close()
-	schema := fmt.Sprintf("merch_fixture_%d", time.Now().UnixNano())
-	if _, err = admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
-		t.Fatal(err)
-	}
-	defer admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
-	pc, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pc.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, pc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	entries, err := migrations.FS.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".sql") || strings.HasSuffix(entry.Name(), ".down.sql") {
-			continue
-		}
-		sql, e := migrations.FS.ReadFile(entry.Name())
-		if e != nil {
-			t.Fatal(e)
-		}
-		if _, e = pool.Exec(ctx, string(sql)); e != nil {
-			t.Fatalf("%s: %v", entry.Name(), e)
-		}
-	}
-	router := NewRouter(pool, &config.Config{JWTSecret: "merchandising-fixture-secret-32", CORSOrigin: "*"})
-	call := func(method, path, token string, body any, want int) any {
-		t.Helper()
-		data, _ := json.Marshal(body)
-		req := httptest.NewRequest(method, "/api"+path, strings.NewReader(string(data)))
-		req.Header.Set("Content-Type", "application/json")
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
-		if rec.Code != want {
-			t.Fatalf("%s %s: %d вместо %d, %s", method, path, rec.Code, want, rec.Body.String())
-		}
-		if rec.Code == 204 {
-			return nil
-		}
-		var out any
-		if e := json.Unmarshal(rec.Body.Bytes(), &out); e != nil {
-			t.Fatal(e)
-		}
-		return out
-	}
 	signup := func(email string) (string, int64) {
 		t.Helper()
 		body := map[string]any{"email": email, "password": "fixture-password", "role": "seller"}
@@ -143,6 +75,10 @@ func TestStoreMerchandisingFlow(t *testing.T) {
 	cid := int64(collection["id"].(float64))
 	call("PATCH", fmt.Sprintf("/seller/collections/%d", cid), other, col, 404)
 	publicPath := fmt.Sprintf("/catalog/shops/%d/collections", sid)
+	if len(call("GET", publicPath, "", nil, 200).([]any)) != 0 {
+		t.Fatal("подборка видна до модерации")
+	}
+	pool.Exec(ctx, "UPDATE shop_collections SET status='published' WHERE id=$1", cid)
 	if len(call("GET", publicPath, "", nil, 200).([]any)) != 1 {
 		t.Fatal("подборка не появилась")
 	}
@@ -157,6 +93,8 @@ func TestStoreMerchandisingFlow(t *testing.T) {
 	}
 	images := map[string]any{"hero_image_url": "/api/uploads/fixture-hero.png", "footer_image_url": "/api/uploads/fixture-footer.png"}
 	call("PATCH", "/shop", owner, images, 200)
+	admin := call("POST", "/auth/login", "", map[string]any{"email": "admin@shop.test", "password": "admin12345"}, 200).(map[string]any)["token"].(string)
+	call("POST", fmt.Sprintf("/admin/shops/%d/moderate", sid), admin, map[string]any{"decision": "approved"}, 200)
 	shop := call("GET", fmt.Sprintf("/catalog/shops/%d", sid), "", nil, 200).(map[string]any)
 	if shop["hero_image_url"] != images["hero_image_url"] || shop["footer_image_url"] != images["footer_image_url"] {
 		t.Fatal("изображения магазина не сохранились")
@@ -177,7 +115,7 @@ func TestStoreMerchandisingFlow(t *testing.T) {
 		t.Fatal("нет подробностей заказа продавца")
 	}
 	call("GET", fmt.Sprintf("/seller/orders/%d", oid), other, nil, 404)
-	if _, err = pool.Exec(ctx, `UPDATE products SET stock=20,variant_rows='[{"id":"fixture-variant","color":"Зелёный","size":"L","price":200,"stock":20,"sku":"VAR"}]'::jsonb WHERE id=$1`, pid); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE products SET stock=20,variant_rows='[{"id":"fixture-variant","color":"Зелёный","size":"L","price":200,"stock":20,"sku":"VAR"}]'::jsonb WHERE id=$1`, pid); err != nil {
 		t.Fatal(err)
 	}
 	public := call("GET", path, "", nil, 200).(map[string]any)

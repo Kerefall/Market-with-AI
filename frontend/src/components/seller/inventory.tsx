@@ -115,7 +115,7 @@ export function Inventory() {
         <Panel
           title="Наличие товаров"
           tools={
-            <div className="flex gap-4">
+            <div className="flex flex-wrap gap-4">
               <SearchInput
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}

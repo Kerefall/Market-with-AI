@@ -31,7 +31,7 @@ import (
 
 func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, realIP(cfg.TrustedProxies), middleware.Logger, middleware.Recoverer, cors(cfg.CORSOrigin))
+	r.Use(middleware.RequestID, verifiedIP(cfg.CronSecret, cfg.OnVercel), realIP(cfg.TrustedProxies), accessLog, middleware.Recoverer, securityHeaders, cors(cfg.CORSOrigin))
 
 	// Лимиты частоты запросов для публичных методов, которые можно перебирать или заспамить.
 	limit := func(n int, per time.Duration, key ratelimit.KeyFunc) func(http.Handler) http.Handler {
@@ -41,16 +41,23 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 		return ratelimit.New(n, per).Middleware(key)
 	}
 	// IP_RATE_LIMIT=off: прокси хостинга подставляет адрес сервера фронтенда, общий для всех посетителей
-	// (так на Render). Лимиты по email и по пользователю при этом продолжают работать.
+	// (так на Render). Проверенный адрес (см. verifiedIP) ограничиваем и тогда; лимиты по email и пользователю работают всегда.
 	ipKey := clientIPKey
 	if !cfg.IPRateLimit {
-		ipKey = func(*http.Request) string { return "" }
+		ipKey = func(r *http.Request) string {
+			if hasVerifiedIP(r) {
+				return clientIPKey(r)
+			}
+			return ""
+		}
 	}
 	loginByIP := limit(10, time.Minute, ipKey)
-	loginByEmail := limit(20, 15*time.Minute, loginEmailKey)
+	loginByEmail := limit(20, 15*time.Minute, bodyEmailKey("email"))
 	registerByIP := limit(10, time.Hour, ipKey)
 	eventsByIP := limit(120, time.Minute, ipKey)
 	ordersByIP := limit(20, time.Minute, ipKey)
+	// Письмо о заказе уходит на указанный адрес: чужой ящик нельзя завалить заказами.
+	ordersByEmail := limit(20, time.Hour, bodyEmailKey("customer_email"))
 	quoteByIP := limit(30, time.Minute, ipKey)
 	// Один общий лимит на поиск заказа по номеру и операции оплаты: мешает перебирать номера заказов.
 	orderLookupByIP := limit(60, time.Minute, ipKey)
@@ -60,21 +67,25 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 	assistantByIP := limit(15, time.Minute, ipKey)
 	// Восстановление пароля: не больше 3 писем в час на один адрес, чтобы им нельзя было заспамить ящик.
 	forgotByIP := limit(10, time.Hour, ipKey)
-	forgotByEmail := limit(3, time.Hour, loginEmailKey)
+	forgotByEmail := limit(3, time.Hour, bodyEmailKey("email"))
 	resetByIP := limit(10, time.Minute, ipKey)
 	// Смена пароля требует текущий пароль: ограничиваем подбор по угнанной сессии.
-	changePasswordByUser := limit(10, 15*time.Minute, func(r *http.Request) string {
+	userKey := func(r *http.Request) string {
 		if c := auth.FromContext(r.Context()); c != nil {
 			return "user:" + strconv.FormatInt(c.UserID, 10)
 		}
 		return ""
-	})
+	}
+	changePasswordByUser := limit(10, 15*time.Minute, userKey)
+	profileByUser := limit(30, 15*time.Minute, userKey)
+	uploadsByUser := limit(60, 10*time.Minute, userKey)
 
 	userH := user.NewHandler(user.NewService(user.NewRepository(pool), cfg.JWTSecret))
 	shopH := shop.NewHandler(pool)
 	uploadH := upload.NewHandler(pool)
 	catalogH := catalog.NewHandler(pool)
 	orderH := order.NewHandler(pool)
+	orderH.RequirePayment(cfg.OnlinePayments())
 	payH := payment.NewHandler(pool, cfg.CPPublicID, cfg.CPAPISecret)
 	payH.EnablePublicDemo(cfg.CPPublicDemo)
 	payH.OnPaid(order.NotifyPaid)
@@ -106,6 +117,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 	})
 	r.Get("/docs", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", docs.SwaggerCSP)
 		_, _ = w.Write([]byte(docs.SwaggerHTML))
 	})
 
@@ -126,7 +138,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 		r.Get("/catalog/shops/{id}/collections", promotionH.PublicCollections)
 
 		r.Get("/payments/config", payH.Config)
-		r.With(ordersByIP, auth.Optional(cfg.JWTSecret), auth.ValidateUser(pool)).Post("/orders", orderH.Create)
+		r.With(ordersByIP, ordersByEmail, auth.Optional(cfg.JWTSecret), auth.ValidateUser(pool)).Post("/orders", orderH.Create)
 		r.With(auth.Optional(cfg.JWTSecret), auth.ValidateUser(pool)).Get("/catalog/products/{id}/reviews", reviewH.List)
 		r.With(summaryByIP).Get("/catalog/products/{id}/reviews/summary", aiH.ReviewSummary)
 		r.With(quoteByIP).Post("/promotions/quote", promotionH.Quote)
@@ -147,7 +159,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(auth.Authenticate(cfg.JWTSecret), auth.ValidateUser(pool))
 			r.Get("/me", userH.Me)
-			r.Patch("/me", userH.UpdateMe)
+			r.With(profileByUser).Patch("/me", userH.UpdateMe)
 			r.With(changePasswordByUser).Post("/me/password", userH.ChangePassword)
 			r.Get("/buyer/addresses", buyerH.Addresses)
 			r.Post("/buyer/addresses", buyerH.Addresses)
@@ -163,7 +175,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 			r.Group(func(r chi.Router) {
 				r.Use(auth.RequireRole("seller"))
 
-				r.Post("/uploads", uploadH.Create)
+				r.With(uploadsByUser).Post("/uploads", uploadH.Create)
 				r.Get("/seller/stock-movements", catalogH.Movements)
 				r.Post("/seller/products/{id}/stock-movements", catalogH.AdjustStock)
 				r.Post("/shop", shopH.Create)
@@ -217,7 +229,9 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 				r.Get("/admin/shops", adminH.Shops)
 				r.Patch("/admin/shops/{id}/status", adminH.ShopStatus)
 				r.Get("/admin/reviews", reviewH.AdminList)
-				r.Patch("/admin/reviews/{id}", reviewH.Moderate)
+				r.Patch("/admin/reviews/{id}", adminH.ModerateReview)
+				r.Get("/admin/collections", adminH.Collections)
+				r.Patch("/admin/collections/{id}", adminH.ModerateCollection)
 				r.Get("/admin/assistant-settings", adminH.AssistantSettings)
 				r.Patch("/admin/assistant-settings", adminH.AssistantSettings)
 				r.Get("/admin/moderation/shops", adminH.ShopsByStatus)

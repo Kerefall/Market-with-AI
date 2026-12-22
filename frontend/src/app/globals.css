@@ -127,3 +127,22 @@
   @apply font-sans;
   }
 }
+
+.market-stale {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  left: 12px;
+  z-index: 60;
+  max-width: 460px;
+  margin: 0 auto;
+  padding: 10px 14px;
+  border: 1px solid #e3c78a;
+  border-radius: 8px;
+  background: #fff8e8;
+  font-size: 13px;
+}
+.market-stale button {
+  text-decoration: underline;
+  cursor: pointer;
+}

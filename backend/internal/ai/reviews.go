@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"shopai/internal/httpx"
+	"shopai/internal/shop"
 )
 
 const (
@@ -42,6 +43,25 @@ type reviewSummary struct {
 // после модерации отзыва не вызывала ИИ несколько раз.
 var summaryLocks sync.Map
 
+// summaryFailures: после ошибки ИИ не повторяем тот же запрос на каждый просмотр товара.
+var summaryFailures sync.Map
+
+type summaryFailure struct {
+	hash string
+	at   time.Time
+}
+
+const summaryRetryAfter = 10 * time.Minute
+
+func failedRecently(id int64, hash string) bool {
+	v, ok := summaryFailures.Load(id)
+	if !ok {
+		return false
+	}
+	f := v.(summaryFailure)
+	return f.hash == hash && time.Since(f.at) < summaryRetryAfter
+}
+
 // ReviewSummary: GET /api/catalog/products/{id}/reviews/summary — краткий пересказ опубликованных отзывов.
 // Ошибка провайдера не ломает страницу товара: тогда summary = null.
 func (h *Handler) ReviewSummary(w http.ResponseWriter, r *http.Request) {
@@ -50,6 +70,16 @@ func (h *Handler) ReviewSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	var visible bool
+	err := h.pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM products p JOIN shops s ON s.id=p.shop_id WHERE p.id=$1 AND "+shop.PublicProductSQL+")", id).Scan(&visible)
+	if err != nil {
+		httpx.Internal(w, err)
+		return
+	}
+	if !visible {
+		httpx.Error(w, http.StatusNotFound, "product not found")
+		return
+	}
 	reviews, total, err := h.publishedReviews(ctx, id)
 	if err != nil {
 		httpx.Internal(w, err)
@@ -71,6 +101,10 @@ func (h *Handler) ReviewSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if failedRecently(id, hash) {
+		httpx.JSON(w, http.StatusOK, out)
+		return
+	}
 	mu, _ := summaryLocks.LoadOrStore(id, &sync.Mutex{})
 	mu.(*sync.Mutex).Lock()
 	defer mu.(*sync.Mutex).Unlock()
@@ -84,8 +118,13 @@ func (h *Handler) ReviewSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if failedRecently(id, hash) {
+		httpx.JSON(w, http.StatusOK, out)
+		return
+	}
 	text, err := h.generateSummary(ctx, id, reviews, total)
 	if err != nil {
+		summaryFailures.Store(id, summaryFailure{hash, time.Now()})
 		log.Printf("ai review summary: product %d: %v", id, err)
 		httpx.JSON(w, http.StatusOK, out)
 		return

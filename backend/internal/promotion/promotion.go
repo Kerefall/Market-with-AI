@@ -39,6 +39,8 @@ func Discount(ctx context.Context, tx pgx.Tx, shopID int64, code string, total f
 	if err != nil {
 		return 0, err
 	}
+	// Сумма строк в float64 может оказаться на доли копейки меньше порога.
+	total = math.Round(total*100) / 100
 	if total < min || used >= limit {
 		return 0, ErrPromo
 	}
@@ -48,6 +50,13 @@ func Discount(ctx context.Context, tx pgx.Tx, shopID int64, code string, total f
 		}
 	}
 	return math.Round(total*float64(percent)) / 100, nil
+}
+
+// Release возвращает использование промокода при отмене заказа.
+func Release(ctx context.Context, tx pgx.Tx, orderID int64) error {
+	_, err := tx.Exec(ctx, `UPDATE promotions p SET used_count=GREATEST(p.used_count-1,0) FROM orders o
+	 WHERE o.id=$1 AND o.promo_code<>'' AND p.shop_id=o.shop_id AND p.code=o.promo_code`, orderID)
+	return err
 }
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	shopID, ok := shop.SellerShopID(w, r, h.pool)
@@ -186,7 +195,7 @@ func (h *Handler) Quote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	rows, err := tx.Query(r.Context(), "SELECT p.id,effective_product_price(p.id,p.price,now())::float8,p.stock,effective_product_variants(p.id,p.variant_rows,now()) FROM products p JOIN shops s ON s.id=p.shop_id WHERE p.id=ANY($1) AND p.shop_id=$2 AND p.status='published' AND NOT p.is_hidden AND p.deleted_at IS NULL AND s.status='approved'", ids, in.ShopID)
+	rows, err := tx.Query(r.Context(), "SELECT p.id,effective_product_price(p.id,p.price,now())::float8,p.stock,effective_product_variants(p.id,p.variant_rows,now()) FROM products p JOIN shops s ON s.id=p.shop_id WHERE p.id=ANY($1) AND p.shop_id=$2 AND p.status='published' AND NOT p.is_hidden AND p.deleted_at IS NULL AND s.status='approved' AND seller_active(s.owner_id)", ids, in.ShopID)
 	if err != nil {
 		httpx.Internal(w, err)
 		return

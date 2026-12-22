@@ -7,7 +7,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { useMarket } from "./market-store";
 type Favorites = {
   ids: string[];
@@ -62,8 +62,28 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready || !userId) return;
     const controller = new AbortController();
-    api<number[]>("/buyer/favorites", { signal: controller.signal })
-      .then((ids) => setServer({ userId, ids: ids.map(String) }))
+    (async () => {
+      // Избранное гостя переносим в аккаунт; снятые с продажи товары API не примет, их пропускаем.
+      const saved = read();
+      if (saved.length) {
+        const results = await Promise.allSettled(
+          saved.map((id) => api("/buyer/favorites/" + id, { method: "POST" })),
+        );
+        const failed = saved.filter((_, i) => {
+          const result = results[i];
+          return (
+            result.status === "rejected" &&
+            !(result.reason instanceof ApiError && result.reason.status < 500)
+          );
+        });
+        localStorage.setItem("market-favorites-v2:guest", JSON.stringify(failed));
+        window.dispatchEvent(new Event("market-favorites-change"));
+      }
+      const ids = await api<number[]>("/buyer/favorites", {
+        signal: controller.signal,
+      });
+      setServer({ userId, ids: ids.map(String) });
+    })()
       .catch((e) => {
         if (!controller.signal.aborted) setError(e.message);
       });

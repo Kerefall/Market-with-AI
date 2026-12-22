@@ -49,6 +49,9 @@ export type StoreProfile = {
   id?: string;
   status?: "pending" | "approved" | "rejected" | "blocked";
   rejectionReason?: string;
+  // Правки одобренного магазина, которые ждут проверки, и причина отказа по прошлым правкам.
+  changesPending?: boolean;
+  changesReason?: string;
   name: string;
   description: string;
   phone?: string;
@@ -102,6 +105,20 @@ type ApiShop = {
   footer_image_url?: string;
   status: StoreProfile["status"];
   rejection_reason?: string;
+  pending_changes?: Partial<
+    Pick<
+      ApiShop,
+      | "name"
+      | "description"
+      | "logo_url"
+      | "hero_image_url"
+      | "footer_image_url"
+      | "phone"
+      | "email"
+      | "address"
+    >
+  >;
+  changes_reason?: string;
   phone?: string;
   email?: string;
   legal_form?: string;
@@ -154,6 +171,8 @@ type MarketState = {
   hasShop: boolean;
   ready: boolean;
   error: string;
+  // Данные на экране есть, но последнее обновление не удалось.
+  stale: string;
 };
 const empty: MarketState = {
   shops: [],
@@ -168,6 +187,7 @@ const empty: MarketState = {
   hasShop: false,
   ready: false,
   error: "",
+  stale: "",
 };
 const MarketContext = createContext<MarketState & { refresh: () => void; isOwnShop: boolean }>({
   ...empty,
@@ -207,6 +227,10 @@ function profileFromApi(shop: ApiShop): StoreProfile {
     footerImage: shop.footer_image_url ?? "",
     status: shop.status,
     rejectionReason: shop.rejection_reason ?? "",
+    changesPending: Boolean(
+      shop.pending_changes && Object.keys(shop.pending_changes).length,
+    ),
+    changesReason: shop.changes_reason ?? "",
     phone: shop.phone ?? "",
     email: shop.email ?? "",
     legalForm: shop.legal_form ?? "",
@@ -215,6 +239,10 @@ function profileFromApi(shop: ApiShop): StoreProfile {
     address: shop.address ?? "",
     bankAccount: shop.bank_account ?? "",
   };
+}
+// Продавец в форме видит и редактирует последнюю сохранённую версию, в том числе ждущую проверки.
+function editableProfile(shop: ApiShop) {
+  return profileFromApi({ ...shop, ...shop.pending_changes });
 }
 export function productFromApi(
   product: ApiProduct,
@@ -261,18 +289,24 @@ export function MarketProvider({
   const requestedShop = useSearchParams().get("shop");
   const [state, setState] = useState<MarketState>(empty);
   const request = useRef<AbortController | null>(null);
+  const productPath = pathname.match(/^\/catalog\/(\d+)$/)?.[1] ?? "";
+  // Что показано на странице: при сбое прежние данные оставляем, только если это то же самое.
+  const view = [scope, requestedShop, productPath].join("|");
+  const shown = useRef<string | null>(null);
   const load = useCallback(async () => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     const signal = controller.signal;
     const next: MarketState = { ...empty };
+    let userKnown = false;
     try {
       const user = await api<User>("/me", { signal }).catch((error: unknown) => {
         if (error instanceof ApiError && error.status === 401) return null;
         throw error;
       });
       next.user = user;
+      userKnown = true;
       if (signal.aborted) return null;
       const categories = await api<Category[]>("/catalog/categories", { signal });
       next.categories = categories.map((category) => category.name);
@@ -304,7 +338,7 @@ export function MarketProvider({
           }
           throw error;
         }
-        next.profile = profileFromApi(shop);
+        next.profile = editableProfile(shop);
         next.hasShop = true;
         const [products, orders, movements, analytics] = await Promise.all([
           allPages<ApiProduct>("/seller/products", signal),
@@ -390,7 +424,8 @@ export function MarketProvider({
       return signal.aborted ? null : { state: next, controller };
     } catch (error) {
       if (signal.aborted) return null;
-      return { controller, state: {
+      const temporary = !(error instanceof ApiError) || error.status >= 500 || error.status === 429;
+      return { controller, temporary, userKnown, state: {
         ...next,
         ready: true,
         error: scope === "catalog" && !next.hasShop && error instanceof ApiError && error.status === 404
@@ -400,10 +435,24 @@ export function MarketProvider({
   }, [scope, pathname, requestedShop]);
   const refresh = useCallback(() => {
     void load().then((result) => {
-      if (result && result.controller === request.current && !result.controller.signal.aborted)
+      if (!result || result.controller !== request.current || result.controller.signal.aborted) return;
+      if (!("temporary" in result)) {
+        shown.current = view;
         setState(result.state);
+        return;
+      }
+      // Временный сбой не должен стирать открытую форму или корзину и «выходить» из аккаунта.
+      const same = shown.current === view;
+      setState((previous) => {
+        if (result.temporary && same)
+          return { ...previous, stale: result.state.error };
+        return {
+          ...result.state,
+          user: result.userKnown ? result.state.user : previous.user,
+        };
+      });
     });
-  }, [load]);
+  }, [load, view]);
   useEffect(() => {
     refresh();
     window.addEventListener(changeEvent, refresh);
@@ -435,6 +484,14 @@ export function MarketProvider({
       }}
     >
       <StoreFavicon logo={state.profile.logo} scope={scope} />
+      {state.stale && (
+        <p role="status" className="market-stale">
+          Нет связи с сервером, показаны последние загруженные данные.{" "}
+          <button type="button" onClick={refresh}>
+            Обновить
+          </button>
+        </p>
+      )}
       {children}
     </MarketContext.Provider>
   );
@@ -443,7 +500,8 @@ export function useMarket() {
   return useContext(MarketContext);
 }
 
-export async function saveProduct(product: Product) {
+// initial — карточка, какой её открыл продавец: API меняет остаток на разницу и не теряет продажи за время правки.
+export async function saveProduct(product: Product, initial?: Product) {
   const categories = await api<Category[]>("/catalog/categories");
   const images = await Promise.all(
     (product.images?.length
@@ -461,12 +519,16 @@ export async function saveProduct(product: Product) {
     description: product.description,
     price: product.price,
     stock: product.stock,
+    ...(initial ? { stock_was: initial.stock } : {}),
     sku: product.sku ?? "",
     brand: product.brand ?? "",
     details: product.details,
     tags: product.tags,
     variants: product.variants,
-    variant_rows: product.variantRows ?? [],
+    variant_rows: (product.variantRows ?? []).map((row) => ({
+      ...row,
+      stock_was: initial?.variantRows?.find((old) => old.id === row.id)?.stock,
+    })),
     attributes: product.attributes ?? [],
     images,
     ...(product.status === "draft" || product.status === "pending"
@@ -505,7 +567,7 @@ export async function saveStoreProfile(profile: StoreProfile) {
     body: JSON.stringify(data),
   });
   changed();
-  return profileFromApi(saved);
+  return editableProfile(saved);
 }
 export async function deleteProduct(id: string) {
   await api("/seller/products/" + id, { method: "DELETE" });

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -16,6 +17,11 @@ var (
 	ErrInvalidInput       = errors.New("invalid input")
 	ErrInvalidCredentials = errors.New("invalid email or password")
 )
+
+var absentHash = sync.OnceValue(func() []byte {
+	h, _ := bcrypt.GenerateFromPassword([]byte("absent user"), bcrypt.DefaultCost)
+	return h
+})
 
 type Service struct {
 	repo      *Repository
@@ -54,6 +60,8 @@ func (s *Service) Login(ctx context.Context, email, password string) (string, *U
 	u, err := s.repo.GetByEmail(ctx, strings.ToLower(strings.TrimSpace(email)))
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
+			// Тратим столько же времени, сколько на настоящую проверку: по скорости ответа не узнать, есть ли аккаунт.
+			_ = bcrypt.CompareHashAndPassword(absentHash(), []byte(password))
 			return "", nil, ErrInvalidCredentials
 		}
 		return "", nil, err

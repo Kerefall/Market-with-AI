@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -71,6 +72,15 @@ func (t *transaction) matches(number, publicID string, total float64) bool {
 	return t.ID > 0 && t.PublicID == publicID && t.InvoiceID == number && t.Type == 0 && !t.Refunded && t.Currency == "RUB" && sameAmount(strconv.FormatFloat(t.Amount, 'f', -1, 64), total)
 }
 
+// settled: деньги по заказу уже приняты, платить ещё раз нельзя.
+func settled(paymentStatus string) bool {
+	switch paymentStatus {
+	case "paid", "refund_pending", "refunded", "refund_failed":
+		return true
+	}
+	return false
+}
+
 // Состояние заказа меняется только по проверенному ответу провайдера или подписанному уведомлению.
 func (h *Handler) record(ctx context.Context, o *orderRow, id string, amount float64, success bool) error {
 	tx, err := h.pool.Begin(ctx)
@@ -82,8 +92,13 @@ func (h *Handler) record(ctx context.Context, o *orderRow, id string, amount flo
 	if err = tx.QueryRow(ctx, "SELECT payment_status,status FROM orders WHERE id=$1 FOR UPDATE", o.id).Scan(&paid, &status); err != nil {
 		return err
 	}
-	if !success && (paid == "paid" || paid == "refund_pending" || paid == "refunded" || paid == "refund_failed") {
+	if !success && settled(paid) {
 		return nil
+	}
+	// Уведомление может прийти повторно: новую оплату отличаем от уже учтённой.
+	var known bool
+	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM payments WHERE provider_tx_id=$1 AND status='success')", id).Scan(&known); err != nil {
+		return err
 	}
 	paymentStatus, orderStatus := "failed", "failed"
 	if success {
@@ -105,13 +120,20 @@ func (h *Handler) record(ctx context.Context, o *orderRow, id string, amount flo
 		}
 		return tx.Commit(ctx)
 	}
-	if success && (paid == "refund_pending" || paid == "refunded" || paid == "refund_failed") {
+	// Второе списание по уже оплаченному или возвращённому заказу сразу возвращаем покупателю.
+	if success && settled(paid) {
+		if !known {
+			log.Printf("payment: повторная оплата заказа %d (транзакция %s), возврат поставлен в очередь", o.id, id)
+			if err = queuePaymentRefund(ctx, tx, o.id, id); err != nil {
+				return err
+			}
+		}
 		return tx.Commit(ctx)
 	}
 	if _, err = tx.Exec(ctx, "UPDATE orders SET payment_status=$2 WHERE id=$1", o.id, orderStatus); err != nil {
 		return err
 	}
-	if success && paid != "paid" {
+	if success {
 		if err = h.paid(ctx, tx, o.id); err != nil {
 			return err
 		}
@@ -197,7 +219,7 @@ func (h *Handler) Verify(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, err)
 		return
 	}
-	if o.payStatus == "paid" || o.payStatus == "refund_pending" || o.payStatus == "refunded" || o.payStatus == "refund_failed" {
+	if settled(o.payStatus) {
 		httpx.JSON(w, 200, map[string]string{"payment_status": o.payStatus})
 		return
 	}
