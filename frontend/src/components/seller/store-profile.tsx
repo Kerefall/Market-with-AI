@@ -5,7 +5,7 @@ import { useState, type FormEvent } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { ShopDescription } from "./shop-description";
 import { selectShop, saveStoreProfile, useMarket } from "@/lib/market-store";
 import { api } from "@/lib/api";
 import { SellerImagePicker } from "./image-picker";
@@ -259,15 +259,7 @@ function StoreProfileEditor() {
                       placeholder="Введите"
                     />
                   </label>
-                  <label className="seller-field seller-field-wide">
-                    Описание
-                    <Textarea
-                      name="description"
-                      defaultValue={profile.description}
-                      maxLength={1000}
-                      placeholder="Введите"
-                    />
-                  </label>
+                  <ShopDescription defaultValue={profile.description} />
                   <label className="seller-field">
                     Адрес
                     <Input
@@ -389,10 +381,7 @@ function StoreProfileEditor() {
             Название
             <Input name="name" required maxLength={100} />
           </label>
-          <label className="seller-field">
-            Описание
-            <Textarea name="description" maxLength={1000} />
-          </label>
+          <ShopDescription isNew />
           {message?.error && (
             <p role="alert" className="text-destructive">
               {message.text}

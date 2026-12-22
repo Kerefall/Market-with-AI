@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { Heart, ImageIcon, Minus, Plus, ShoppingBag } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, Heart, ImageIcon, Minus, Plus, ShoppingBag } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatPrice, type Product } from "@/lib/market-store";
 import { useFavorites } from "@/lib/favorites";
@@ -79,7 +80,21 @@ export function Quantity({
   );
 }
 export function ProductCard({ product }: { product: Product }) {
-  const { add } = useShopping();
+  const { add, lines, quantity, remove } = useShopping();
+  const [added, setAdded] = useState(0);
+  useEffect(() => {
+    if (!added) return;
+    const timer = window.setTimeout(() => setAdded(0), 2200);
+    return () => window.clearTimeout(timer);
+  }, [added]);
+  // У товара с вариантами в корзине может быть несколько строк: показываем сумму, меняем последнюю.
+  const inCart = lines.filter((line) => line.id.split(":")[0] === product.id);
+  const line = inCart.at(-1);
+  const total = inCart.reduce((sum, item) => sum + item.quantity, 0);
+  function put() {
+    if (add(product, 1, line?.id.split(":")[1], true))
+      setAdded((value) => value + 1);
+  }
   const { ids, toggle, pending } = useFavorites();
   return (
     <article className="shop-product-card">
@@ -107,6 +122,14 @@ export function ProductCard({ product }: { product: Product }) {
       >
         <ProductPhoto photo={product.photo} name="" />
       </Link>
+      <span role="status" className="shop-product-added-area">
+        {added > 0 && (
+          <span className="shop-product-added">
+            <Check size={16} aria-hidden="true" />
+            Товар добавлен в корзину
+          </span>
+        )}
+      </span>
       <div className="shop-product-bottom">
         <div className="shop-product-caption">
           <strong>
@@ -121,14 +144,39 @@ export function ProductCard({ product }: { product: Product }) {
             {product.name}
           </Link>
         </div>
-        <Button
-          size="icon-sm"
-          aria-label={"В корзину: " + product.name}
-          disabled={!product.stock}
-          onClick={() => add(product)}
-        >
-          <Plus size={14} />
-        </Button>
+        {line ? (
+          <div className="shop-card-quantity" role="group" aria-label={"В корзине: " + product.name}>
+            <button
+              type="button"
+              aria-label={"Убрать одну штуку: " + product.name}
+              onClick={() => {
+                setAdded(0);
+                if (line.quantity > 1) quantity(line.id, line.quantity - 1);
+                else remove(line.id);
+              }}
+            >
+              <Minus size={14} />
+            </button>
+            <span aria-live="polite">{total}</span>
+            <button
+              type="button"
+              aria-label={"Добавить ещё одну: " + product.name}
+              disabled={line.quantity >= Math.min((line.product ?? product).stock, 1000)}
+              onClick={put}
+            >
+              <Plus size={14} />
+            </button>
+          </div>
+        ) : (
+          <Button
+            size="icon-sm"
+            aria-label={"В корзину: " + product.name}
+            disabled={!product.stock}
+            onClick={put}
+          >
+            <Plus size={14} />
+          </Button>
+        )}
       </div>
       {!product.stock && <p className="shop-muted">Нет в наличии</p>}
     </article>

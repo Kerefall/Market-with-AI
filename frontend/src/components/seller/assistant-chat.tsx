@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, apiStream } from "@/lib/api";
 import { useMarket } from "@/lib/market-store";
+import { LucyDots } from "./lucy-status";
 import { PageHeader, Panel } from "./seller-ui";
 type Conversation = { id: number; title: string; updated_at: string };
 type Message = { id?: number; role: "user" | "assistant"; content: string };
@@ -208,8 +209,9 @@ function ChatView({ compact }: { compact: boolean }) {
           </div>
         )}
         {pending && messages.at(-1)?.role !== "assistant" && (
-          <p role="status" className="seller-muted">
-            Люся отвечает...
+          <p role="status" className="lucy-status is-pending">
+            <LucyDots />
+            Люся печатает...
           </p>
         )}
         <div ref={end} />

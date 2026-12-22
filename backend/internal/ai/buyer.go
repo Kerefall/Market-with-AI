@@ -472,8 +472,21 @@ var (
 
 // parseBuyerReply отделяет текст от списка товаров и не пропускает выдуманное:
 // карточки — только из найденных товаров, суммы — только из каталога или из слов покупателя.
+var greetingRe = regexp.MustCompile(`(?i)^\s*(привет(ик|ствую)?|здравствуй(те)?|добр(ый|ое|ого) (день|вечер|утро|дня))([ ,][^.!?\n]{0,25})?[.!]+\s*`)
+
+var greetedRe = regexp.MustCompile(`(?i)^\s*(привет|здравствуй|добр(ый|ое|ого) (день|вечер|утро|дня))`)
+
+func capitalize(s string) string {
+	r, n := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[n:]
+}
+
 func parseBuyerReply(raw string, messages []buyerMessage, found []buyerProduct) (buyerReply, error) {
 	text := cleanText(productsLineRe.ReplaceAllString(raw, ""))
+	// Люся уже поздоровалась в окне чата; отвечаем приветствием, только если поздоровался покупатель.
+	if rest := greetingRe.ReplaceAllString(text, ""); rest != "" && !greetedRe.MatchString(messages[len(messages)-1].Text) {
+		text = capitalize(rest)
+	}
 	if text == "" {
 		return buyerReply{}, fmt.Errorf("пустой ответ модели")
 	}

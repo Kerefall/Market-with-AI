@@ -42,10 +42,12 @@ async function compress(file: File): Promise<Blob> {
   throw new Error("Не удалось уменьшить изображение. Выберите другое.");
 }
 
-export async function readImage(file: File): Promise<string> {
+// jpeg: распознавание фото принимает только PNG и JPG, поэтому WebP перекодируем.
+export async function readImage(file: File, jpeg = false): Promise<string> {
   if (!types.includes(file.type))
     throw new Error("Выберите изображение PNG, JPG или WebP.");
-  if (file.size <= maxSize) return dataUrl(file);
+  if (file.size <= maxSize && !(jpeg && file.type === "image/webp"))
+    return dataUrl(file);
   if (file.size > 30_000_000)
     throw new Error("Изображение больше 30 МБ. Выберите другое.");
   let blob: Blob;

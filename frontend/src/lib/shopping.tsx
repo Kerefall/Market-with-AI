@@ -14,6 +14,7 @@ import { adoptGuestCart, shoppingStores, type CartEntry, type OrderReference } f
 export type { OrderReference } from "./shopping-storage";
 import type { PaymentStatus } from "./order-payment";
 import { recordShopEvent } from "./shop-events";
+import { useSignIn } from "./sign-in";
 import { api } from "./api";
 import {
   productFromApi,
@@ -88,6 +89,7 @@ export async function trackOrder(
   return { ...order, items: order.items ?? [], history: order.history ?? [] };
 }
 
+export type Notice = { text: string; added?: boolean };
 type ShoppingState = {
   lines: CartLine[];
   count: number;
@@ -95,8 +97,10 @@ type ShoppingState = {
   ready: boolean;
   refreshing: boolean;
   error: string;
-  notice: string;
-  add: (product: Product, quantity?: number, variantId?: string) => boolean;
+  notice: Notice | null;
+  dismissNotice: () => void;
+  // quiet: карточка товара сама показывает, что товар добавлен.
+  add: (product: Product, quantity?: number, variantId?: string, quiet?: boolean) => boolean;
   quantity: (id: string, quantity: number) => void;
   select: (id: string, selected: boolean) => void;
   remove: (id: string) => void;
@@ -142,7 +146,8 @@ function AccountShoppingProvider({ children }: { children: ReactNode }) {
   const [products, setProducts] = useState<Record<string, Product | null>>({});
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const signIn = useSignIn();
   const [revision, setRevision] = useState(0);
   const ids = [...new Set(cart.map((item) => item.id.split(":")[0]))].join(",");
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
@@ -244,15 +249,17 @@ function AccountShoppingProvider({ children }: { children: ReactNode }) {
     );
   }
   const value: ShoppingState = {
-    lines,
+    // Корзина гостя ждёт входа и до него не показывается.
+    lines: userId ? lines : [],
     references,
     ready: hydrated && marketReady,
     refreshing,
     error,
     notice,
+    dismissNotice: () => setNotice(null),
     refresh,
-    count: cart.length,
-    add(product, amount = 1, variantId) {
+    count: userId ? cart.reduce((sum, item) => sum + item.quantity, 0) : 0,
+    add(product, amount = 1, variantId, quiet = false) {
       if (!marketReady) return false;
       const base = product;
       const variant = product.variantRows?.length
@@ -270,11 +277,11 @@ function AccountShoppingProvider({ children }: { children: ReactNode }) {
         amount < 1 ||
         quantity > Math.min(product.stock, 1000)
       ) {
-        setNotice("Доступно товара: " + product.stock + " шт.");
+        setNotice({ text: "Доступно товара: " + product.stock + " шт." });
         return false;
       }
       if (!existing && current.length >= 50) {
-        setNotice("В корзине может быть не больше 50 разных товаров.");
+        setNotice({ text: "В корзине может быть не больше 50 разных товаров." });
         return false;
       }
       setProducts((previous) => ({ ...previous, [base.id]: base }));
@@ -285,8 +292,13 @@ function AccountShoppingProvider({ children }: { children: ReactNode }) {
             )
           : [...current, { id, quantity, selected: true }],
       );
+      if (!userId) {
+        // После входа товар окажется в корзине аккаунта.
+        signIn();
+        return false;
+      }
       if (product.shopId) recordShopEvent(product.shopId, "cart");
-      setNotice("Товар добавлен в корзину.");
+      setNotice(quiet ? null : { text: "Товар добавлен в корзину", added: true });
       return true;
     },
     quantity(id, amount) {

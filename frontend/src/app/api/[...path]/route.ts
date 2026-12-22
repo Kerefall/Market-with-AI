@@ -2,7 +2,9 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { isIP } from "node:net";
 
 export const runtime = "nodejs";
-const cookieName = "market_session";
+// Покупатель и кабинет входят отдельно: вход продавцом не подменяет покупателя на витрине.
+const staffCookie = "market_session";
+const buyerCookie = "market_buyer_session";
 const cookieOptions = {
   httpOnly: true,
   sameSite: "lax" as const,
@@ -72,11 +74,18 @@ async function proxy(
       }
     }
   }
-  if (endpoint === "auth/logout" && request.method === "POST") {
-    const response = NextResponse.json({ ok: true });
-    response.cookies.set(cookieName, "", { ...cookieOptions, maxAge: 0 });
+  const onStorefront = request.headers.get("x-market-side") === "store";
+  // На витрине без входа покупателя действует кабинетный вход: продавец смотрит свой магазин.
+  const cookieName =
+    onStorefront && request.cookies.has(buyerCookie) ? buyerCookie : staffCookie;
+  // Выход на витрине завершает оба входа, иначе вместо покупателя сразу показался бы продавец.
+  const signOut = (response: NextResponse, both = onStorefront) => {
+    for (const name of both ? [buyerCookie, staffCookie] : [cookieName])
+      response.cookies.set(name, "", { ...cookieOptions, maxAge: 0 });
     return response;
-  }
+  };
+  if (endpoint === "auth/logout" && request.method === "POST")
+    return signOut(NextResponse.json({ ok: true }));
   const target = new URL(
     "/api/" + path.map(encodeURIComponent).join("/"),
     process.env.BACKEND_URL ?? "http://127.0.0.1:8080",
@@ -119,11 +128,8 @@ async function proxy(
     });
     if (upstream.ok) runJobsAfter(request.method, endpoint);
     // Выход на всех устройствах завершает и этот сеанс.
-    if (endpoint === "me/sessions/revoke" && upstream.ok) {
-      const response = NextResponse.json({ ok: true });
-      response.cookies.set(cookieName, "", { ...cookieOptions, maxAge: 0 });
-      return response;
-    }
+    if (endpoint === "me/sessions/revoke" && upstream.ok)
+      return signOut(NextResponse.json({ ok: true }));
     // Смена email завершает прежние сессии: новый токен кладём в cookie, странице его не показываем.
     if (endpoint === "me" && request.method === "PATCH" && upstream.ok) {
       const { token: next, ...user } = await upstream.json();
@@ -137,7 +143,16 @@ async function proxy(
     ) {
       const data = await upstream.json();
       const response = NextResponse.json({ user: data.user });
-      response.cookies.set(cookieName, data.token, cookieOptions);
+      if (endpoint === "me/password")
+        response.cookies.set(cookieName, data.token, cookieOptions);
+      else if (data.user.role === "buyer")
+        response.cookies.set(buyerCookie, data.token, cookieOptions);
+      else {
+        response.cookies.set(staffCookie, data.token, cookieOptions);
+        // Продавец вошёл через форму покупателя: на витрине должен быть именно он.
+        if (onStorefront)
+          response.cookies.set(buyerCookie, "", { ...cookieOptions, maxAge: 0 });
+      }
       return response;
     }
     const streamed = upstream.headers
@@ -162,11 +177,11 @@ async function proxy(
     response.headers.set("x-content-type-options", "nosniff");
     const retryAfter = upstream.headers.get("retry-after");
     if (retryAfter) response.headers.set("retry-after", retryAfter);
-    if (
-      upstream.status === 401 ||
-      (endpoint === "auth/password/reset" && upstream.ok)
-    )
-      response.cookies.set(cookieName, "", { ...cookieOptions, maxAge: 0 });
+    if (endpoint === "auth/password/reset" && upstream.ok)
+      return signOut(response, true);
+    // Неверный пароль при входе прежний вход не отменяет.
+    if (upstream.status === 401 && endpoint !== "auth/login")
+      return signOut(response, false);
     return response;
   } catch {
     return NextResponse.json({ error: "backend unavailable" }, { status: 502 });

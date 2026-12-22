@@ -109,6 +109,16 @@ export function BuyerProfile() {
   return (
     <>
       <h1 className="shop-page-title">Профиль</h1>
+      {user.role !== "buyer" && (
+        <p className="shop-muted">
+          Вы вошли как {user.role === "admin" ? "администратор" : "продавец"}.
+          Чтобы покупать с другого аккаунта,{" "}
+          <Link className="underline" href={storeLink("/buyer/login", profile.id)}>
+            войдите как покупатель
+          </Link>
+          : вход в кабинет сохранится.
+        </p>
+      )}
       {error && (
         <p role="alert" className="shop-field-error">
           {error}
