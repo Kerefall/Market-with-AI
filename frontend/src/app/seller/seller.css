@@ -689,7 +689,8 @@
     margin-bottom: 12px;
   }
   .seller-user {
-    display: none;
+    margin-top: 12px;
+    padding-top: 0;
   }
   .seller-nav {
     display: none;

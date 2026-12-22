@@ -10,7 +10,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { shoppingStores, type CartEntry, type OrderReference } from "./shopping-storage";
+import { adoptGuestCart, shoppingStores, type CartEntry, type OrderReference } from "./shopping-storage";
 export type { OrderReference } from "./shopping-storage";
 import type { PaymentStatus } from "./order-payment";
 import { recordShopEvent } from "./shop-events";
@@ -136,6 +136,9 @@ function AccountShoppingProvider({ children }: { children: ReactNode }) {
     () => true,
     () => false,
   );
+  useEffect(() => {
+    if (marketReady && userId) adoptGuestCart(userId);
+  }, [marketReady, userId]);
   const [products, setProducts] = useState<Record<string, Product | null>>({});
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");

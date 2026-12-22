@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { shoppingStores } from "../src/lib/shopping-storage.ts";
+import { adoptGuestCart, shoppingStores } from "../src/lib/shopping-storage.ts";
 import { checkoutRequestId, clearCheckoutRequest } from "../src/lib/checkout-request.ts";
 
 const values = new Map();
@@ -77,4 +77,15 @@ test("повтор оформления стабилен внутри аккау
   clearCheckoutRequest(108);
   assert.equal(await checkoutRequestId(payload, 109), b);
   assert.notEqual(await checkoutRequestId(payload, 108), a);
+});
+
+test("корзина гостя переходит в аккаунт при входе", () => {
+  shoppingStores().cart.write([line, { ...line, id: "7", quantity: 1 }]);
+  shoppingStores(201).cart.write([{ ...line, quantity: 5 }]);
+  adoptGuestCart(201);
+  assert.deepEqual(
+    shoppingStores(201).cart.read().map(({ id, quantity }) => [id, quantity]),
+    [["1", 5], ["7", 1]],
+  );
+  assert.deepEqual(shoppingStores().cart.read(), []);
 });

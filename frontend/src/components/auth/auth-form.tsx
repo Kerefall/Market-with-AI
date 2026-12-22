@@ -58,16 +58,21 @@ export function AuthForm({
         body,
       });
       const target = new URLSearchParams(window.location.search).get("next");
+      const role = result.user.role;
+      // Чужой кабинет после входа не открываем: он всё равно недоступен.
+      const allowed = (prefix: string) =>
+        prefix === "/catalog" ||
+        (prefix === "/seller" && role === "seller") ||
+        (prefix === "/admin" && role === "admin");
       router.replace(
-        target?.startsWith("/") &&
-          !target.startsWith("//") &&
-          (target.startsWith("/catalog") ||
-            target.startsWith("/seller") ||
-            target.startsWith("/admin"))
+        target &&
+          ["/catalog", "/seller", "/admin"].some(
+            (prefix) => target.startsWith(prefix) && allowed(prefix),
+          )
           ? target
-          : result.user.role === "admin"
+          : role === "admin"
               ? "/admin/moderation"
-              : result.user.role === "buyer"
+              : role === "buyer"
                 ? "/catalog/profile" + shopSuffix
                 : "/seller/overview",
       );

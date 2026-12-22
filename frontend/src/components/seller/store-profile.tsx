@@ -54,7 +54,13 @@ function StoreProfileEditor() {
       setLogo(saved.logo ?? "");
       setHeroImage(saved.heroImage ?? "");
       setFooterImage(saved.footerImage ?? "");
-      setMessage({ text: "Профиль сохранён." });
+      setMessage({
+        text: saved.changesPending
+          ? "Сохранено. Изменения появятся на витрине после проверки."
+          : saved.status === "pending"
+            ? "Профиль сохранён и отправлен на проверку."
+            : "Профиль сохранён.",
+      });
     } catch (error) {
       setMessage({
         text:
@@ -89,6 +95,30 @@ function StoreProfileEditor() {
           появляться на витрине.
         </p>
       )}
+      {profile.status === "approved" &&
+        (profile.changesPending || profile.changesReason) && (
+          <div
+            role="status"
+            className="mb-4 rounded-lg border bg-white p-4 text-sm"
+          >
+            {profile.changesPending ? (
+              <p>
+                Изменения профиля на проверке. Пока покупатели видят прежнюю
+                версию магазина.
+              </p>
+            ) : (
+              <>
+                <p className="font-medium text-destructive">
+                  Модератор отклонил последние изменения, магазин работает в
+                  прежнем виде
+                </p>
+                <p className="mt-1 whitespace-pre-line break-words">
+                  Причина: {profile.changesReason}
+                </p>
+              </>
+            )}
+          </div>
+        )}
       {(profile.status === "rejected" || profile.status === "blocked") && (
         <div
           role="status"
@@ -102,6 +132,12 @@ function StoreProfileEditor() {
           {profile.rejectionReason && (
             <p className="mt-1 whitespace-pre-line break-words">
               Причина: {profile.rejectionReason}
+            </p>
+          )}
+          {profile.status === "rejected" && (
+            <p className="seller-muted mt-1">
+              Исправьте профиль и сохраните его: магазин снова уйдёт на
+              проверку.
             </p>
           )}
         </div>
@@ -281,7 +317,9 @@ function StoreProfileEditor() {
           </div>
           <div className="seller-form-actions">
             <Button type="submit" disabled={reading || saving}>
-              Сохранить
+              {profile.status === "rejected"
+                ? "Сохранить и отправить на проверку"
+                : "Сохранить"}
             </Button>
             <Button
               type="reset"

@@ -44,6 +44,8 @@ const clothingFields = [
 export function ProductForm({ product }: { product?: Product }) {
   const router = useRouter();
   const { categories } = useMarket();
+  // Список товаров обновляется в фоне, а форма хранит то, что продавец увидел при открытии.
+  const [initial] = useState(product);
   const [saving, setSaving] = useState(false);
   const [aiPending, setAiPending] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -376,7 +378,7 @@ export function ProductForm({ product }: { product?: Product }) {
         price,
         stock,
         status,
-      });
+      }, initial);
       router.push("/seller/products");
     } catch (error) {
       setError(

@@ -274,7 +274,7 @@ export function BuyerOrders() {
                       key={order.number}
                       href={storeLink(
                         "/catalog/orders/" + order.number,
-                        profile.id,
+                        String(order.shop_id),
                       )}
                     >
                       <div>
@@ -451,6 +451,10 @@ export function BuyerOrderDetails({ number }: { number: string }) {
         </Button>
       </div>
     );
+  const subtotal = order.items.reduce(
+    (sum, item) => sum + item.quantity * item.unit_price,
+    0,
+  );
   return (
     <>
       <Link
@@ -494,7 +498,7 @@ export function BuyerOrderDetails({ number }: { number: string }) {
             <div className="shop-order-vendor">
               <Package size={32} aria-hidden="true" />
               <span>
-                {profile.name || "Магазин"}
+                {(profile.id === String(order.shop_id) && profile.name) || "Магазин"}
                 <small>Товары заказа</small>
               </span>
             </div>
@@ -545,8 +549,14 @@ export function BuyerOrderDetails({ number }: { number: string }) {
             <h2>Ваш заказ</h2>
             <p className="shop-muted">{order.number}</p>
             <p>
-              Товары<strong>{formatPrice(order.total_amount)}</strong>
+              Товары<strong>{formatPrice(subtotal)}</strong>
             </p>
+            {subtotal - order.total_amount >= 0.01 && (
+              <p>
+                Скидка{order.promo_code ? " по промокоду " + order.promo_code : ""}
+                <strong>−{formatPrice(subtotal - order.total_amount)}</strong>
+              </p>
+            )}
             <p className="shop-grand-total">
               Итого<strong>{formatPrice(order.total_amount)}</strong>
             </p>

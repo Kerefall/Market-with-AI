@@ -46,6 +46,7 @@ function ChatView({ compact }: { compact: boolean }) {
     return () => controller.abort();
   }, [hasShop]);
   useEffect(() => {
+    if (!messages.length) return;
     end.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [messages, pending]);
   async function open(id: number) {

@@ -73,6 +73,24 @@ function createStores(scope: string) {
   };
 }
 
+// При входе товары гостя переходят в корзину аккаунта, а гостевая корзина очищается.
+export function adoptGuestCart(userId: number) {
+  const guest = shoppingStores().cart;
+  const own = shoppingStores(userId).cart;
+  const incoming = guest.read();
+  if (!incoming.length) return;
+  const merged = new Map(own.read().map((item) => [item.id, item]));
+  for (const item of incoming) {
+    const existing = merged.get(item.id);
+    merged.set(item.id, {
+      ...item,
+      quantity: Math.max(item.quantity, existing?.quantity ?? 0),
+    });
+  }
+  own.write([...merged.values()].slice(0, 50));
+  guest.write([]);
+}
+
 const stores = new Map<string, ReturnType<typeof createStores>>();
 export function shoppingStores(userId?: number) {
   // Общие старые записи не переносим: определить их владельца достоверно невозможно.

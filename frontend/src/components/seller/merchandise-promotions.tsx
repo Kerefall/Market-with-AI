@@ -17,6 +17,8 @@ type Entry = {
   cover_image_url?: string;
   product_ids: number[];
   active: boolean;
+  status?: "pending" | "published" | "rejected";
+  reason?: string;
   discount_percent?: number;
   starts_at?: string;
   ends_at?: string;
@@ -76,7 +78,7 @@ function MerchandiseView({ kind }: { kind: "collections" | "discounts" }) {
       });
       await reload();
       setEditing(null);
-      setNotice(discount ? "Скидка сохранена." : "Подборка сохранена.");
+      setNotice(discount ? "Скидка сохранена." : "Подборка сохранена. Новые тексты и обложка появятся после проверки.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Не удалось сохранить.");
     } finally {
@@ -109,7 +111,7 @@ function MerchandiseView({ kind }: { kind: "collections" | "discounts" }) {
         <p className="seller-muted">
           {discount
             ? "Скидка применяется к выбранным товарам автоматически, без промокода"
-            : "Включённые подборки появятся в каталоге магазина"}
+            : "Включённые подборки появятся в каталоге магазина после проверки"}
         </p>
         <Button disabled={!hasShop || pending} onClick={() => edit({})}>
           <Plus size={16} />
@@ -133,17 +135,32 @@ function MerchandiseView({ kind }: { kind: "collections" | "discounts" }) {
             item.active &&
             new Date(item.starts_at!).getTime() > now;
           const expired = discount && new Date(item.ends_at!).getTime() <= now;
-          const active = item.active && !scheduled && !expired;
+          const active =
+            item.active &&
+            !scheduled &&
+            !expired &&
+            (discount || item.status === "published");
           return (
             <Panel key={item.id}>
               <div className="promotion-card">
                 <div className="flex justify-between gap-3">
                   <Badge>{discount ? "Скидка на товары" : "Подборка"}</Badge>
                   <Badge tone={active ? "green" : "gray"}>
-                    {active ? "Активный" : "Неактивный"}
+                    {!discount && item.status === "pending"
+                      ? "На проверке"
+                      : !discount && item.status === "rejected"
+                        ? "Отклонена"
+                        : active
+                          ? "Активный"
+                          : "Неактивный"}
                   </Badge>
                 </div>
                 <p className="seller-muted">{item.name}</p>
+                {!discount && item.status === "rejected" && item.reason && (
+                  <p className="text-destructive text-sm break-words">
+                    Причина: {item.reason}
+                  </p>
+                )}
                 {discount ? (
                   <h2>−{item.discount_percent}%</h2>
                 ) : (

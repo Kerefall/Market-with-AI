@@ -9,6 +9,17 @@ export class ApiError extends Error {
 }
 
 const messages: Record<string, string> = {
+  "content changed since review":
+    "Автор изменил запись, пока вы её смотрели. Список обновлён: проверьте новую версию.",
+  "draft cannot be moderated": "Это черновик: продавец ещё не отправил его на проверку.",
+  "image must be uploaded to the site": "Загрузите изображение файлом: ссылки на другие сайты не принимаются.",
+  "image storage limit reached": "Достигнут лимит загрузки изображений. Попробуйте завтра.",
+  "image dimensions are too large": "Изображение слишком большое. Уменьшите его размеры.",
+  "unsupported image type": "Файл не похож на изображение PNG, JPG или WebP.",
+  "product fields are too long": "Слишком длинный текст в карточке. Сократите его.",
+  "shop fields are too long": "Слишком длинный текст в профиле магазина. Сократите его.",
+  "not enough stock": "На складе недостаточно товара.",
+  "stock changed while editing": "Пока вы правили товар, часть остатка купили. Обновите страницу и проверьте количество.",
  "order must be paid before fulfillment": "Дождитесь оплаты заказа перед сборкой или отправкой.",
   "promo code already exists": "Промокод с таким кодом уже существует.",
   "invalid promotion fields": "Проверьте условия и период действия промокода.",
@@ -50,9 +61,7 @@ const messages: Record<string, string> = {
   "email already taken": "Этот email уже зарегистрирован.",
   "user not found": "Пользователь не найден.",
   "sku already exists": "Товар с таким артикулом уже существует.",
-  "not enough stock": "На складе недостаточно товара.",
   "create a shop first": "Сначала создайте магазин в разделе «Мои магазины».",
-  "unsupported image type": "Выберите изображение PNG, JPG или WebP.",
   "image is too large": "Размер изображения превышает 8 МБ.",
   "variant has active orders":
     "Вариант входит в активный заказ. Его можно удалить после завершения или отмены заказа.",
@@ -100,12 +109,12 @@ export async function api<T>(
         ? Math.ceil(retrySeconds)
         : undefined;
     const message =
+      messages[raw] ??
       (response.status === 429
         ? retryAfter
           ? `Слишком много запросов. Повторите через ${retryAfter} сек.`
           : "Слишком много запросов. Попробуйте позже."
         : undefined) ??
-      messages[raw] ??
       (raw.includes("email") && raw.includes("already")
         ? "Этот email уже зарегистрирован."
         : response.status === 401
