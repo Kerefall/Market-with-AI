@@ -521,6 +521,14 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "409": { description: Email уже занят }
+  /api/me/sessions/revoke:
+    post:
+      tags: [Auth]
+      summary: Выйти на всех устройствах
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Все сеансы завершены, включая текущий }
+
   /api/me/password:
     post:
       tags: [Auth]
@@ -1873,6 +1881,61 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: Подборку изменили после просмотра }
+
+  /api/complaints:
+    post:
+      tags: [Catalog]
+      summary: Пожаловаться на товар, магазин или отзыв
+      description: Можно без входа. Лимит — 10 жалоб в час с одного адреса; повтор неразобранной жалобы не создаёт новую.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, id, reason]
+              properties:
+                kind: { type: string, enum: [product, shop, review] }
+                id: { type: integer }
+                reason: { type: string, enum: [fake, prohibited, fraud, offensive, other] }
+                comment: { type: string, maxLength: 1000, description: Обязателен при reason=other }
+      responses:
+        "201": { description: Жалоба принята }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/admin/complaints:
+    get:
+      tags: [Admin]
+      summary: Жалобы, сначала неразобранные
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, accepted, dismissed] } }
+      responses:
+        "200": { description: Успешно }
+
+  /api/admin/complaints/{id}:
+    patch:
+      tags: [Admin]
+      summary: Решение по жалобе
+      description: accepted снимает товар или отзыв с витрины, магазин блокирует.
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [accepted, dismissed] }
+                reason: { type: string, description: Обязательна при accepted }
+      responses:
+        "200": { description: Успешно }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Жалоба уже разобрана }
 
   /api/admin/assistant-settings:
     get:

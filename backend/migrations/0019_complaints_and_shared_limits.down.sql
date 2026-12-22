@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS complaints;
+DROP TABLE IF EXISTS rate_limits;

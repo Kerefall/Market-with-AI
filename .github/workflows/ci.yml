@@ -100,4 +100,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
+      - run: npm run test:shopping
+      - run: npm run test:import
+      - run: npm run test:analytics
       - run: npm run build

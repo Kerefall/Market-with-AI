@@ -212,3 +212,12 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"token": token, "user": u})
 }
+
+// RevokeSessions: POST /api/me/sessions/revoke — завершает все сеансы пользователя, включая текущий.
+func (h *Handler) RevokeSessions(w http.ResponseWriter, r *http.Request) {
+	if _, err := h.svc.repo.pool.Exec(r.Context(), "UPDATE users SET token_version = token_version + 1 WHERE id = $1", auth.FromContext(r.Context()).UserID); err != nil {
+		httpx.Internal(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
