@@ -1701,3 +1701,45 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+/* Приветствие Люси до первого сообщения. */
+.lucy-welcome {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  margin-block: auto;
+}
+.lucy-welcome > img {
+  justify-self: center;
+}
+.lucy-welcome ul {
+  margin-top: 6px;
+  padding-left: 18px;
+  list-style: disc;
+  line-height: 1.55;
+}
+.lucy-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lucy-starters button {
+  padding: 8px 12px;
+  border: 1px solid #0c8462;
+  border-radius: 999px;
+  color: #0c8462;
+  font-size: 13px;
+}
+.lucy-starters button:hover {
+  background: #e6f2ef;
+}
+.lucy-welcome.is-compact {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}
+.lucy-welcome.is-compact .lucy-message {
+  max-width: none;
+}
+.lucy-welcome.is-compact .lucy-starters {
+  grid-column: 1 / -1;
+}
