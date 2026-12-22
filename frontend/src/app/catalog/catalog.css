@@ -698,6 +698,10 @@
   cursor: pointer;
   outline: none;
 }
+/* В меню профиля значок стоит перед текстом, в сортировке галочка — у правого края. */
+a.shop-menu-item {
+  justify-content: flex-start;
+}
 .shop-menu-item[data-highlighted] {
   background: var(--accent);
 }
