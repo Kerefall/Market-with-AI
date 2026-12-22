@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -222,6 +223,24 @@ func (in *productInput) validate() string {
 	return ""
 }
 
+// needsReview сообщает, меняет ли правка то, что проверял модератор: название, описание или фото.
+// Крайние пробелы и порядок фото не считаются изменением.
+func (in *productInput) needsReview(name, description string, images []string) bool {
+	if in.Name != nil && strings.TrimSpace(*in.Name) != strings.TrimSpace(name) {
+		return true
+	}
+	if in.Description != nil && strings.TrimSpace(*in.Description) != strings.TrimSpace(description) {
+		return true
+	}
+	if in.Images == nil {
+		return false
+	}
+	was, now := slices.Clone(images), slices.Clone(*in.Images)
+	slices.Sort(was)
+	slices.Sort(now)
+	return !slices.Equal(was, now)
+}
+
 func replaceExtras(ctx context.Context, tx pgx.Tx, id int64, in *productInput) error {
 	if in.VariantRows != nil {
 		ids := []string{}
@@ -437,13 +456,23 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(ctx)
 
 	var oldStock int
-	if err := tx.QueryRow(ctx, "SELECT stock FROM products WHERE id=$1 AND shop_id=$2 AND deleted_at IS NULL FOR UPDATE", id, shopID).Scan(&oldStock); err != nil {
+	var oldStatus, oldName, oldDescription string
+	var oldImages []string
+	if err := tx.QueryRow(ctx, `SELECT stock, status, name, description,
+		  ARRAY(SELECT url FROM product_images WHERE product_id = products.id)
+		FROM products WHERE id=$1 AND shop_id=$2 AND deleted_at IS NULL FOR UPDATE`, id, shopID).
+		Scan(&oldStock, &oldStatus, &oldName, &oldDescription, &oldImages); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			httpx.Error(w, http.StatusNotFound, "product not found")
 		} else {
 			httpx.Internal(w, err)
 		}
 		return
+	}
+	// Одобренный товар нельзя незаметно подменить: после такой правки он снова ждёт модерации.
+	if oldStatus == "published" && in.Status == nil && in.needsReview(oldName, oldDescription, oldImages) {
+		pending := "pending"
+		in.Status = &pending
 	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE products SET

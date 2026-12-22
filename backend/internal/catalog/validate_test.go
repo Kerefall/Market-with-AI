@@ -20,3 +20,27 @@ func TestProductInputLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestNeedsReview(t *testing.T) {
+	s := func(v string) *string { return &v }
+	price := 10.0
+	images := []string{"/a.jpg", "/b.jpg"}
+	for name, tc := range map[string]struct {
+		in   productInput
+		want bool
+	}{
+		"только цена":              {productInput{Price: &price}, false},
+		"форма без изменений":      {productInput{Name: s("Лейка"), Description: s("Описание"), Images: &images, Price: &price}, false},
+		"другой порядок фото":      {productInput{Images: &[]string{"/b.jpg", "/a.jpg"}}, false},
+		"крайние пробелы":          {productInput{Description: s(" Описание\n")}, false},
+		"новое название":           {productInput{Name: s("Телефон")}, true},
+		"новое описание":           {productInput{Description: s("Другое")}, true},
+		"заменили фото":            {productInput{Images: &[]string{"/a.jpg", "/c.jpg"}}, true},
+		"удалили фото":             {productInput{Images: &[]string{"/a.jpg"}}, true},
+		"одно фото вместо другого": {productInput{Images: &[]string{"/a.jpg", "/a.jpg"}}, true},
+	} {
+		if got := tc.in.needsReview("Лейка", "Описание", images); got != tc.want {
+			t.Errorf("%s: %v, ожидалось %v", name, got, tc.want)
+		}
+	}
+}

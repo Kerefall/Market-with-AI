@@ -1131,6 +1131,13 @@ export function ProductForm({ product }: { product?: Product }) {
             {error}
           </p>
         )}
+        {product?.status === "published" && (
+          <p className="mt-4 text-sm text-muted-foreground">
+            Если изменить название, описание или фото, товар снова уйдёт на
+            модерацию и до одобрения пропадёт из каталога. Цена и остаток
+            обновятся сразу.
+          </p>
+        )}
         <div className="seller-form-actions">
           <Button
             type="submit"
