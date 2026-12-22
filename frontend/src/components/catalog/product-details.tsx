@@ -46,7 +46,7 @@ function useSuggested(id: string) {
 }
 
 export function ProductDetails({ id }: { id: string }) {
-  const { products, profile, categoryOptions, ready } = useMarket();
+  const { products, profile, categoryOptions, ready, storeReady } = useMarket();
   const { add, lines } = useShopping();
   const router = useRouter();
   const suggested = useSuggested(id);
@@ -64,7 +64,7 @@ export function ProductDetails({ id }: { id: string }) {
   const product = baseProduct?.variantRows?.length
     ? variantProduct(baseProduct, activeVariant?.id)
     : baseProduct;
-  if (!ready)
+  if (!storeReady)
     return (
       <p role="status" className="shop-loading">
         Загрузка товара...
@@ -265,7 +265,7 @@ export function ProductDetails({ id }: { id: string }) {
           <ReportButton kind="product" id={id} />
         </aside>
       </div>
-      <ProductReviews id={id} />
+      {ready && <ProductReviews id={id} />}
       {suggested && suggested.items.length > 0 && (
         <section className="shop-related">
           <h2 className="shop-section-title">

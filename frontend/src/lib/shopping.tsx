@@ -114,6 +114,7 @@ export function ShoppingProvider({ children }: { children: ReactNode }) {
   const scope = ready ? (user?.id ?? "guest") : "loading";
   return <AccountShoppingProvider key={scope}>{children}</AccountShoppingProvider>;
 }
+let waiting: [Product, number, string | undefined] | null = null;
 function AccountShoppingProvider({ children }: { children: ReactNode }) {
   const { categoryOptions, user, ready: marketReady } = useMarket();
   const userId = user?.id;
@@ -260,7 +261,11 @@ function AccountShoppingProvider({ children }: { children: ReactNode }) {
     refresh,
     count: userId ? cart.reduce((sum, item) => sum + item.quantity, 0) : 0,
     add(product, amount = 1, variantId, quiet = false) {
-      if (!marketReady) return false;
+      if (!marketReady) {
+        // Ещё не знаем, кто вошёл: выполним сразу, как узнаем.
+        waiting = [product, amount, variantId];
+        return false;
+      }
       const base = product;
       const variant = product.variantRows?.length
         ? (product.variantRows.find((v) => v.id === variantId) ??
@@ -324,6 +329,12 @@ function AccountShoppingProvider({ children }: { children: ReactNode }) {
       );
     },
   };
+  useEffect(() => {
+    if (!waiting || !marketReady) return;
+    const [product, amount, variantId] = waiting;
+    waiting = null;
+    value.add(product, amount, variantId);
+  });
   return (
     <ShoppingContext.Provider value={value}>
       {children}

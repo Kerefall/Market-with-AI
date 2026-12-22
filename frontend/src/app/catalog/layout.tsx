@@ -4,7 +4,7 @@ import {
   CatalogHeader,
 } from "@/components/catalog/catalog-header";
 import { MarketProvider } from "@/lib/market-store";
-import { earlyRequests } from "@/lib/early-requests";
+import { earlyStore } from "@/lib/early-requests";
 import { FavoritesProvider } from "@/lib/favorites";
 import { ShoppingProvider } from "@/lib/shopping";
 import { MarketFeedback } from "@/components/catalog/market-feedback";
@@ -13,7 +13,7 @@ import "./catalog.css";
 export default function CatalogLayout({ children }: { children: ReactNode }) {
   return (
     <>
-    <script dangerouslySetInnerHTML={{ __html: earlyRequests }} />
+    <script dangerouslySetInnerHTML={{ __html: earlyStore }} />
     <Suspense
       fallback={
         <p className="p-8" role="status">

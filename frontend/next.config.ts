@@ -6,6 +6,9 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Недавно открытая страница открывается повторно без обращения к серверу.
   experimental: { staleTimes: { dynamic: 60 } },
+  async redirects() {
+    return [{ source: "/", destination: "/catalog/home", permanent: false }];
+  },
   async headers() {
     return [
       {

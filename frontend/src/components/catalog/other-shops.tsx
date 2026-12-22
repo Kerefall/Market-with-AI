@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { ChevronRight, Store } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useSeeded } from "./store-seed";
 import { api } from "@/lib/api";
 import { storeLink } from "@/lib/shopping";
 
@@ -22,7 +23,9 @@ function productsLabel(count: number) {
 }
 
 export function OtherShops({ current }: { current?: string }) {
-  const [shops, setShops] = useState<Shop[]>([]);
+  const [shops, setShops] = useState<Shop[]>(
+    useSeeded<Shop[]>("/catalog/shops?limit=100") ?? [],
+  );
   useEffect(() => {
     const controller = new AbortController();
     // Раздел дополнительный: если список не загрузился, страница работает без него.

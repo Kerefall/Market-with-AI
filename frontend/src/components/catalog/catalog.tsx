@@ -7,7 +7,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { pageSize } from "@/lib/catalog-query";
+import { catalogRequest, pageSize } from "@/lib/catalog-query";
+import { useSeeded } from "./store-seed";
 import { CardsSkeleton, StoreSkeleton } from "./store-skeleton";
 import { api } from "@/lib/api";
 import {
@@ -27,7 +28,7 @@ const sorts: Record<string, string> = {
   price_desc: "Сначала дороже",
 };
 export function Catalog({ collectionId }: { collectionId?: string }) {
-  const { profile, categoryOptions, ready } = useMarket();
+  const { profile, categoryOptions, storeReady } = useMarket();
   const params = useSearchParams();
   const router = useRouter();
   const collections = useCatalogCollections(
@@ -39,10 +40,19 @@ export function Catalog({ collectionId }: { collectionId?: string }) {
   const basePath = collectionId
     ? "/catalog/collections/" + collectionId
     : "/catalog";
-  const [products, setProducts] = useState<Product[]>([]);
-  const [total, setTotal] = useState(0);
+  const listPath = catalogRequest(
+    profile.id ?? "",
+    new URLSearchParams(params.toString()),
+    collectionId,
+  );
+  const seeded = useSeeded<{ items: ApiProduct[]; total: number }>(listPath);
+  // Что сейчас на экране: повторная загрузка того же списка его не прячет.
+  const [shown, setShown] = useState(seeded ? listPath : "");
+  const [products, setProducts] = useState<Product[]>(() =>
+    (seeded?.items ?? []).map((product) => productFromApi(product, categoryOptions)),
+  );
+  const [total, setTotal] = useState(seeded?.total ?? 0);
   const [corrected, setCorrected] = useState("");
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const category = collectionId ? "" : (params.get("category") ?? "");
@@ -68,35 +78,17 @@ export function Catalog({ collectionId }: { collectionId?: string }) {
     router.push(basePath + "?" + next, { scroll: false });
   }
   useEffect(() => {
-    if (!ready || !profile.id) return;
+    if (!storeReady || !profile.id) return;
     const controller = new AbortController();
     async function load() {
-      setLoading(true);
       setError("");
-      const search = new URLSearchParams(query);
-      const request = new URLSearchParams({
-        shop_id: profile.id!,
-        limit: String(pageSize),
-        offset: String((page - 1) * pageSize),
-        in_stock: search.get("stock") === "1" ? "available" : "all",
-      });
-      request.set("sort", sort === "newest" ? "new" : sort);
-      if (collectionId) request.set("collection_id", collectionId);
-      for (const [from, to] of [
-        ["q", "q"],
-        ["category", "category_id"],
-        ["min", "min_price"],
-        ["max", "max_price"],
-      ])
-        if (search.get(from) && !(collectionId && from === "category"))
-          request.set(to, search.get(from)!);
       try {
         const data = await api<{
           items: ApiProduct[];
           total: number;
           corrected_query?: string;
         }>(
-          "/catalog/products?" + request,
+          listPath,
           { signal: controller.signal },
         );
         if (!controller.signal.aborted) {
@@ -106,6 +98,7 @@ export function Catalog({ collectionId }: { collectionId?: string }) {
             ),
           );
           setTotal(data.total);
+          setShown(listPath);
           setCorrected(data.corrected_query ?? "");
         }
       } catch (error) {
@@ -115,23 +108,19 @@ export function Catalog({ collectionId }: { collectionId?: string }) {
               ? error.message
               : "Не удалось загрузить товары.",
           );
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
       }
     }
     void load();
     return () => controller.abort();
   }, [
-    ready,
+    storeReady,
     profile.id,
     categoryOptions,
-    query,
-    page,
-    sort,
+    listPath,
     retry,
-    collectionId,
   ]);
-  if (!ready) return <StoreSkeleton />;
+  const loading = shown !== listPath && !error;
+  if (!storeReady) return <StoreSkeleton />;
   if (!profile.id) return <EmptyState title="Магазин не найден" />;
   if (collectionId && collections.loading)
     return (
@@ -335,7 +324,7 @@ export function Catalog({ collectionId }: { collectionId?: string }) {
                 <p className="shop-muted">{params.get("q") || category || params.get("min") || params.get("max") || params.get("stock") ? "По выбранным фильтрам нет товаров." : "Здесь появятся товары магазина."}</p>
               </EmptyState>
             )}
-            {total > 20 && (
+            {total > pageSize && (
               <nav className="shop-pagination" aria-label="Страницы каталога">
                 <Button
                   variant="outline"
@@ -346,7 +335,7 @@ export function Catalog({ collectionId }: { collectionId?: string }) {
                   Назад
                 </Button>
                 <span>
-                  Страница {page} из {Math.ceil(total / 20)}
+                  Страница {page} из {Math.ceil(total / pageSize)}
                 </span>
                 <Button
                   variant="outline"

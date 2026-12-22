@@ -47,6 +47,7 @@ export function CatalogHeader() {
       <header className="shop-header">
         <nav className="shop-header-inner" aria-label="Навигация витрины">
           <Link
+            prefetch
             href={storeLink("/catalog/home", profile.id)}
             aria-label="Главная магазина"
             className="shop-brand"
@@ -58,7 +59,7 @@ export function CatalogHeader() {
           </Link>
           <div className="shop-header-center">
             <Button asChild className="shop-catalog-link">
-              <Link href={storeLink("/catalog", profile.id)}>
+              <Link prefetch href={storeLink("/catalog", profile.id)}>
                 <LayoutGrid aria-hidden="true" />
                 Каталог
               </Link>

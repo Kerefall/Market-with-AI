@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { api, ApiError, uploadImage } from "./api";
+import { api, dropEarly, ApiError, uploadImage } from "./api";
 import { StoreFavicon } from "@/components/store-favicon";
 import type { PaymentStatus } from "./order-payment";
 import type { SellerOrder, StockMovement } from "./seller-types";
@@ -186,6 +186,7 @@ type MarketState = {
   analytics: Analytics | null;
   hasShop: boolean;
   ready: boolean;
+  view: string;
   error: string;
   // Данные на экране есть, но последнее обновление не удалось.
   stale: string;
@@ -202,12 +203,23 @@ const empty: MarketState = {
   analytics: null,
   hasShop: false,
   ready: false,
+  view: "",
   error: "",
   stale: "",
 };
-const MarketContext = createContext<MarketState & { refresh: () => void; isOwnShop: boolean }>({
+type Market = MarketState & {
+  refresh: () => void;
+  isOwnShop: boolean;
+  // Магазин и товары уже можно показывать, даже если ещё неизвестно, кто вошёл.
+  storeReady: boolean;
+  // Товар, для страницы которого загружены данные.
+  view: string;
+};
+export const MarketContext = createContext<Market>({
   ...empty,
   isOwnShop: false,
+  storeReady: false,
+  view: "",
   refresh: () => {},
 });
 const changeEvent = "market-data-change";
@@ -296,6 +308,28 @@ export function productFromApi(
   };
 }
 
+// Состояние витрины из ответов, пришедших вместе со страницей.
+export function publicState(
+  data: Record<string, unknown>,
+  shop: string,
+  list: string,
+  product: string,
+) {
+  const all = data["/catalog/categories"] as Category[];
+  const visible = data["/catalog/categories?shop_id=" + shop] as Category[];
+  const items = (data[list] as { items: ApiProduct[] } | undefined)?.items ?? [];
+  const opened = data["/catalog/products/" + product] as ApiProduct | undefined;
+  return {
+    profile: profileFromApi(data["/catalog/shops/" + shop] as ApiShop),
+    hasShop: true,
+    categoryOptions: visible,
+    categories: visible.map((item) => item.name),
+    products: [...items, ...(opened ? [opened] : [])].map((item) =>
+      productFromApi(item, all),
+    ),
+  };
+}
+
 export function MarketProvider({
   scope,
   children,
@@ -316,7 +350,7 @@ export function MarketProvider({
     const controller = new AbortController();
     request.current = controller;
     const signal = controller.signal;
-    const next: MarketState = { ...empty };
+    const next: MarketState = { ...empty, view: productPath };
     let userKnown = false;
     try {
       // Запросы, которые друг от друга не зависят, отправляем сразу все.
@@ -368,6 +402,7 @@ export function MarketProvider({
         if (!shops.some((shop) => String(shop.id) === selected)) {
           selected = shops[0] ? String(shops[0].id) : null;
           try {
+            dropEarly();
             if (selected) localStorage.setItem("market-shop-id", selected);
             else localStorage.removeItem("market-shop-id");
           } catch {}
@@ -519,6 +554,7 @@ export function MarketProvider({
     <MarketContext.Provider
       value={{
         ...state,
+        storeReady: state.ready,
         isOwnShop: state.user?.role === "seller"
           && (!requestedShop || requestedShop === state.profile.id)
           && state.shops.some((shop) => shop.id === state.profile.id),
