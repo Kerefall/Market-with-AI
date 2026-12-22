@@ -18,10 +18,10 @@ import { StoreSkeleton } from "./store-skeleton";
 import { EmptyState, ImagePlaceholder, ProductCard } from "./storefront-ui";
 
 export function StoreHome() {
-  const { profile, products, categoryOptions, ready, hasShop } = useMarket();
+  const { profile, products, categoryOptions, storeReady, hasShop } = useMarket();
   const rail = useRef<HTMLDivElement>(null);
   const description = profile.description.trim();
-  if (!ready) return <StoreSkeleton />;
+  if (!storeReady) return <StoreSkeleton />;
   if (!hasShop) return <EmptyState title="Магазин не найден" />;
   function categoryPhoto(id: number) {
     return products.find((product) => {

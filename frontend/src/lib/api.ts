@@ -157,6 +157,18 @@ function takeEarly(path: string, options: RequestInit) {
 const remembered = new Map<string, { at: number; data: Promise<unknown> }>();
 const rememberFor = 30_000;
 
+// Данные, которые пришли вместе со страницей.
+export function rememberPublic(data: Record<string, unknown>) {
+  for (const [path, value] of Object.entries(data))
+    if (!remembered.has(path))
+      remembered.set(path, { at: Date.now(), data: Promise.resolve(value) });
+}
+
+// Заранее отправленные запросы относились к другому магазину.
+export function dropEarly() {
+  delete (window as unknown as { __early?: Early }).__early;
+}
+
 function endpointOf(path: string) {
   const url = new URL(path.slice(1), "http://x/");
   return { endpoint: url.pathname.slice(1), search: url.searchParams };

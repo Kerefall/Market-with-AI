@@ -10,11 +10,11 @@ export const siteUrl = new URL(
 );
 
 // Данные для заголовков страниц. Если API не ответил, страница открывается с общим заголовком.
-export async function publicData<T>(path: string): Promise<T | null> {
+export async function publicData<T>(path: string, timeout = 5000): Promise<T | null> {
   try {
     const response = await fetch(
       new URL("/api" + path, process.env.BACKEND_URL ?? "http://127.0.0.1:8080"),
-      { next: { revalidate: 60, tags: [catalogTag] }, signal: AbortSignal.timeout(5000) },
+      { next: { revalidate: 60, tags: [catalogTag] }, signal: AbortSignal.timeout(timeout) },
     );
     return response.ok ? ((await response.json()) as T) : null;
   } catch {

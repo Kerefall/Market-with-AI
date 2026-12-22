@@ -125,7 +125,7 @@ export function ProductCard({ product }: { product: Product }) {
       </button>
       <Link
         href={"/catalog/" + product.id}
-        prefetch={near ? true : null}
+        prefetch
         className="shop-product-image"
         aria-label={product.name}
       >
@@ -149,7 +149,7 @@ export function ProductCard({ product }: { product: Product }) {
               </small>
             ) : null}
           </strong>
-          <Link className="shop-product-name" prefetch={near ? true : null} href={"/catalog/" + product.id}>
+          <Link className="shop-product-name" prefetch={false} href={"/catalog/" + product.id}>
             {product.name}
           </Link>
         </div>

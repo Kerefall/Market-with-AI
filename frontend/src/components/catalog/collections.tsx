@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { api } from "@/lib/api";
 import { useMarket } from "@/lib/market-store";
+import { useSeeded } from "./store-seed";
 import { storeLink } from "@/lib/shopping";
 
 export type CatalogCollection = {
@@ -21,6 +22,7 @@ export function useCatalogCollections(shop?: string) {
     items: CatalogCollection[];
     error: string;
   } | null>(null);
+  const seeded = useSeeded<CatalogCollection[]>("/catalog/shops/" + shop + "/collections");
   useEffect(() => {
     if (!shop) return;
     const controller = new AbortController();
@@ -43,7 +45,8 @@ export function useCatalogCollections(shop?: string) {
       });
     return () => controller.abort();
   }, [shop]);
-  const current = result?.shop === shop ? result : null;
+  const current =
+    result?.shop === shop ? result : shop && seeded ? { items: seeded, error: "" } : null;
   return {
     items: current?.items ?? [],
     loading: Boolean(shop && !current),

@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Catalog } from "@/components/catalog/catalog";
+import { StoreSeedProvider } from "@/components/catalog/store-seed";
+import { storeSeed } from "@/lib/store-seed";
 import { shopMetadata } from "@/lib/seo";
 
 export async function generateMetadata({
@@ -29,5 +31,9 @@ export default async function CatalogPage({
       "/catalog/collections/" + collection + (next.size ? "?" + next : ""),
     );
   }
-  return <Catalog />;
+  return (
+    <StoreSeedProvider seed={await storeSeed(search, { list: true })}>
+      <Catalog />
+    </StoreSeedProvider>
+  );
 }

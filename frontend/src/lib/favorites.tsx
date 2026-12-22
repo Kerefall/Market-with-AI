@@ -41,6 +41,7 @@ function read() {
   } catch {}
   return cached;
 }
+let waiting = "";
 export function FavoritesProvider({ children }: { children: ReactNode }) {
   const { user, ready } = useMarket();
   const userId = user?.id;
@@ -82,7 +83,12 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
   }, [ready, userId]);
   const ids = ready && userId && server?.userId === userId ? server.ids : empty;
   async function toggle(id: string) {
-    if (pending || !ready) return;
+    if (!ready || (userId && server?.userId !== userId && !error)) {
+      // Ещё не знаем, кто вошёл и что у него в избранном: выполним сразу, как узнаем.
+      waiting = id;
+      return;
+    }
+    if (pending) return;
     if (!userId) {
       // Выбор гостя сохраняем: после входа он попадёт в избранное аккаунта.
       try {
@@ -108,6 +114,12 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
       setPending(false);
     }
   }
+  useEffect(() => {
+    if (!waiting || !ready || (userId && server?.userId !== userId)) return;
+    const id = waiting;
+    waiting = "";
+    queueMicrotask(() => void toggle(id));
+  });
   return (
     <Context.Provider value={{ ids, pending, error, toggle }}>
       {children}

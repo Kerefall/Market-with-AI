@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { ProductDetails } from "@/components/catalog/product-details";
+import { StoreSeedProvider } from "@/components/catalog/store-seed";
+import { storeSeed } from "@/lib/store-seed";
 import { pageMetadata, publicData } from "@/lib/seo";
 
 export async function generateMetadata({
@@ -24,5 +26,10 @@ export async function generateMetadata({
 
 export default async function CatalogProductPage({ params }: PageProps<"/catalog/[id]">) {
   const { id } = await params;
-  return <ProductDetails id={id} />;
+  const seed = /^\d+$/.test(id) ? await storeSeed({}, { product: id }) : null;
+  return (
+    <StoreSeedProvider seed={seed}>
+      <ProductDetails id={id} />
+    </StoreSeedProvider>
+  );
 }
