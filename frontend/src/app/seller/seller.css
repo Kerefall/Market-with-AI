@@ -1694,3 +1694,10 @@
   gap: 8px;
   padding-top: 4px;
 }
+
+.seller-revoke {
+  justify-self: start;
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

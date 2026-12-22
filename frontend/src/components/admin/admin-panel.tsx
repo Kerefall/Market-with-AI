@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { api, ApiError } from "@/lib/api";
+import { complaintReasons } from "@/lib/complaints";
 import { formatPrice } from "@/lib/market-store";
 import {
   Badge,
@@ -68,7 +69,34 @@ type Item = {
   body?: string;
   author?: string;
   product_name?: string;
+  // Что нашла автопроверка текста.
+  flags?: string[];
+  // Поля жалобы.
+  kind?: "product" | "shop" | "review";
+  comment?: string;
+  resolution?: string;
+  target_name?: string;
+  target_text?: string;
+  target_product_id?: number | null;
+  shop_id?: number | null;
 };
+const flagNames: Record<string, string> = {
+  phone: "телефон",
+  email: "почта",
+  link: "ссылка",
+  messenger: "мессенджер",
+  obscene: "грубые слова",
+  prohibited: "запрещённые товары",
+};
+const kindNames = { product: "Товар", shop: "Магазин", review: "Отзыв" };
+function Flags({ item }: { item: Item }) {
+  if (!item.flags?.length) return null;
+  return (
+    <span className="admin-flags">
+      Проверьте: {item.flags.map((flag) => flagNames[flag] ?? flag).join(", ")}
+    </span>
+  );
+}
 const shopFields: [keyof Item, string][] = [
   ["name", "Название"],
   ["description", "Описание"],
@@ -95,6 +123,7 @@ const decisionNames: Record<string, string> = {
 };
 const titles: Record<string, string> = {
   moderation: "Модерация",
+  complaints: "Жалобы",
   reviews: "Отзывы",
   users: "Пользователи",
   shops: "Магазины",
@@ -107,6 +136,11 @@ const statusNames: Record<string, string> = {
   rejected: "Отклонён",
   blocked: "Заблокирован",
   draft: "Черновик",
+};
+const complaintStatuses: Record<string, string> = {
+  pending: "Новая",
+  accepted: "Принята",
+  dismissed: "Отклонена",
 };
 function date(value?: string) {
   return value ? new Date(value).toLocaleDateString("ru-RU") : "";
@@ -185,7 +219,7 @@ export function AdminPanel({ section }: { section: string }) {
             is_blocked: data.get("blocked") === "on",
           }),
         });
-      else if (resource === "reviews" || resource === "collections")
+      else if (["reviews", "collections", "complaints"].includes(resource))
         await api("/admin/" + resource + "/" + selected.id, {
           method: "PATCH",
           body: JSON.stringify({ status: decision, reason, version }),
@@ -234,6 +268,8 @@ export function AdminPanel({ section }: { section: string }) {
         item.product_name,
         item.author,
         item.body,
+        item.target_name,
+        item.comment,
       ]
         .join(" ")
         .toLocaleLowerCase("ru-RU")
@@ -313,6 +349,12 @@ export function AdminPanel({ section }: { section: string }) {
                   <option value="active">Активные</option>
                   <option value="blocked">Заблокированные</option>
                 </>
+              ) : resource === "complaints" ? (
+                Object.entries(complaintStatuses).map(([key, label]) => (
+                  <option value={key} key={key}>
+                    {label}
+                  </option>
+                ))
               ) : (
                 Object.entries(statusNames)
                   .filter(([key]) =>
@@ -360,6 +402,8 @@ export function AdminPanel({ section }: { section: string }) {
                         "Статус",
                         "",
                       ]
+                    : resource === "complaints"
+                      ? ["Объект", "Причина", "Комментарий", "Дата", "Статус", ""]
                     : resource === "reviews"
                       ? ["Товар", "Автор", "Оценка", "Отзыв", "Статус", ""]
                       : resource === "collections"
@@ -395,6 +439,7 @@ export function AdminPanel({ section }: { section: string }) {
                           />
                           {item.name}
                         </button>
+                        <Flags item={item} />
                       </td>
                       <td>{item.shop_name}</td>
                       <td>{item.category_name}</td>
@@ -413,17 +458,32 @@ export function AdminPanel({ section }: { section: string }) {
                       </td>
                       <td>{date(item.created_at)}</td>
                     </>
+                  ) : resource === "complaints" ? (
+                    <>
+                      <td>
+                        <button className="text-left" onClick={() => open(item)}>
+                          {kindNames[item.kind ?? "product"]}: {item.target_name}
+                        </button>
+                      </td>
+                      <td>{complaintReasons[item.reason ?? ""]}</td>
+                      <td className="admin-review-text">{item.comment}</td>
+                      <td>{date(item.created_at)}</td>
+                    </>
                   ) : resource === "reviews" ? (
                     <>
                       <td>{item.product_name}</td>
                       <td>{item.author}</td>
                       <td>{item.rating} / 5</td>
-                      <td className="admin-review-text">{item.body}</td>
+                      <td className="admin-review-text">
+                        {item.body}
+                        <Flags item={item} />
+                      </td>
                     </>
                   ) : resource === "collections" ? (
                     <>
                       <td>
                         <button onClick={() => open(item)}>{item.name}</button>
+                        <Flags item={item} />
                       </td>
                       <td>{item.shop_name}</td>
                       <td>{item.products_count}</td>
@@ -433,6 +493,7 @@ export function AdminPanel({ section }: { section: string }) {
                     <>
                       <td>
                         <button onClick={() => open(item)}>{item.name}</button>
+                        <Flags item={item} />
                       </td>
                       <td>
                         {item.owner_email}
@@ -460,13 +521,16 @@ export function AdminPanel({ section }: { section: string }) {
                           : "Активен"
                         : item.status === "approved" && item.pending_changes
                           ? "Есть изменения"
-                          : (statusNames[item.status ?? ""] ?? item.status)}
+                          : ((resource === "complaints"
+                              ? complaintStatuses
+                              : statusNames)[item.status ?? ""] ?? item.status)}
                     </Badge>
                   </td>
                   <td>
                     <RowMenu
                       label={
-                        "Действия: " + (item.name ?? item.email ?? item.id)
+                        "Действия: " +
+                        (item.name ?? item.target_name ?? item.email ?? item.id)
                       }
                     >
                       <DropdownMenu.Item
@@ -477,7 +541,8 @@ export function AdminPanel({ section }: { section: string }) {
                           ? "Управление доступом"
                           : "Открыть"}
                       </DropdownMenu.Item>
-                      {resource !== "users" && item.status !== "draft" && (
+                      {!["users", "complaints"].includes(resource) &&
+                        item.status !== "draft" && (
                         <>
                           <DropdownMenu.Item
                             className="seller-menu-item"
@@ -536,14 +601,55 @@ export function AdminPanel({ section }: { section: string }) {
                 ? "Доступ пользователя"
                 : resource === "collections"
                   ? "Проверка подборки"
+                  : resource === "complaints"
+                    ? "Проверка жалобы"
                   : "Проверка отзыва"
         }
         description={
-          selected?.name ?? selected?.email ?? selected?.product_name ?? ""
+          selected?.name ??
+          selected?.target_name ??
+          selected?.email ?? selected?.product_name ?? ""
         }
       >
         {selected && (
           <form className="admin-detail" onSubmit={action}>
+            <Flags item={selected} />
+            {resource === "complaints" && (
+              <>
+                <dl className="admin-detail-list">
+                  {[
+                    ["Жалоба на", kindNames[selected.kind ?? "product"].toLowerCase()],
+                    ["Причина", complaintReasons[selected.reason ?? ""]],
+                    ["Комментарий", selected.comment || "Нет"],
+                    ["От кого", selected.author || "Гость"],
+                    ["Текст", selected.target_text || "Нет"],
+                  ].map(([label, value]) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd className="whitespace-pre-line break-words">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <a
+                  className="text-primary underline"
+                  target="_blank"
+                  rel="noreferrer"
+                  href={
+                    selected.kind === "shop"
+                      ? "/catalog/home?shop=" + selected.shop_id
+                      : "/catalog/" + selected.target_product_id
+                  }
+                >
+                  Открыть на витрине
+                </a>
+                {selected.status !== "pending" && (
+                  <p className="seller-muted">
+                    {complaintStatuses[selected.status ?? ""]}
+                    {selected.resolution && ": " + selected.resolution}
+                  </p>
+                )}
+              </>
+            )}
             {resource === "products" && (
               <>
                 <div className="admin-product-images">
@@ -728,7 +834,7 @@ export function AdminPanel({ section }: { section: string }) {
                   Заблокировать аккаунт
                 </label>
               </>
-            ) : (
+            ) : resource === "complaints" && selected.status !== "pending" ? null : (
               <>
                 <label className="seller-field">
                   Решение
@@ -739,12 +845,25 @@ export function AdminPanel({ section }: { section: string }) {
                     onChange={(e) => setDecision(e.target.value)}
                   >
                     <option value="">Выберите решение</option>
+                    {resource === "complaints" ? (
+                      <>
+                        <option value="accepted">
+                          {selected.kind === "shop"
+                            ? "Принять: заблокировать магазин"
+                            : selected.kind === "review"
+                              ? "Принять: снять отзыв"
+                              : "Принять: снять товар"}
+                        </option>
+                        <option value="dismissed">Отклонить жалобу</option>
+                      </>
+                    ) : (
                     <option
                       value={resource === "shops" ? "approved" : "published"}
                     >
                       Одобрить
                     </option>
-                    {(section !== "shops" || selected.pending_changes) && (
+                    )}
+                    {resource !== "complaints" && (section !== "shops" || selected.pending_changes) && (
                       <option value="rejected">
                         {selected.pending_changes
                           ? "Отклонить изменения"
@@ -756,7 +875,7 @@ export function AdminPanel({ section }: { section: string }) {
                     )}
                   </SelectField>
                 </label>
-                {["rejected", "blocked"].includes(decision) && (
+                {["rejected", "blocked", "accepted"].includes(decision) && (
                   <label className="seller-field">
                     Причина
                     <Textarea name="reason" required maxLength={2000} />
@@ -770,9 +889,11 @@ export function AdminPanel({ section }: { section: string }) {
               </p>
             )}
             <div className="flex gap-2">
-              <Button disabled={pending}>
-                {pending ? "Сохранение..." : "Сохранить"}
-              </Button>
+              {(resource !== "complaints" || selected.status === "pending") && (
+                <Button disabled={pending}>
+                  {pending ? "Сохранение..." : "Сохранить"}
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="outline"

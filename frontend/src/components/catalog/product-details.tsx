@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { formatPrice, useMarket } from "@/lib/market-store";
 import { variantProduct, storeLink, useShopping } from "@/lib/shopping";
 import { ProductReviews } from "./product-reviews";
+import { ReportButton } from "./report-button";
 import { ProductPhoto } from "./product-photo";
 import { EmptyState, ProductCard, Quantity } from "./storefront-ui";
 
@@ -221,6 +222,7 @@ export function ProductDetails({ id }: { id: string }) {
             </span>
             <ChevronRight size={15} />
           </Link>
+          <ReportButton kind="product" id={id} />
         </aside>
       </div>
       <ProductReviews id={id} />

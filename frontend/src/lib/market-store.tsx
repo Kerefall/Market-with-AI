@@ -198,6 +198,7 @@ const changeEvent = "market-data-change";
 function changed() {
   window.dispatchEvent(new Event(changeEvent));
 }
+export { changed as notifyMarketChange };
 
 export function selectShop(id: string) {
   try {
@@ -541,6 +542,29 @@ export async function saveProduct(product: Product, initial?: Product) {
     body: JSON.stringify(data),
   });
   changed();
+}
+// Товар из таблицы. Списки обновляются один раз, после всей загрузки.
+export async function importProduct(
+  row: Pick<Product, "name" | "category" | "price" | "stock" | "description"> & {
+    sku: string;
+    brand: string;
+  },
+  categories: Category[],
+  status: "draft" | "pending",
+) {
+  await api("/seller/products", {
+    method: "POST",
+    body: JSON.stringify({
+      name: row.name,
+      category_id: categories.find((item) => item.name === row.category)?.id,
+      price: row.price,
+      stock: row.stock,
+      sku: row.sku,
+      brand: row.brand,
+      description: row.description,
+      status,
+    }),
+  });
 }
 export async function saveStoreProfile(profile: StoreProfile) {
   const [logo, heroImage, footerImage] = await Promise.all([

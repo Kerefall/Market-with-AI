@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
+import { ReportButton } from "./report-button";
 import { useMarket } from "@/lib/market-store";
 type Review = {
   id: number;
@@ -111,6 +112,7 @@ export function ProductReviews({ id }: { id: string }) {
             </strong>
             <time>{new Date(item.created_at).toLocaleDateString("ru-RU")}</time>
             <p>{item.body}</p>
+            <ReportButton kind="review" id={item.id} />
           </article>
         ))
       ) : (

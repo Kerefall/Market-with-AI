@@ -7,7 +7,14 @@ export default async function Page({
 }) {
   const { section } = await params;
   if (
-    !["moderation", "reviews", "users", "shops", "assistant"].includes(section)
+    ![
+      "moderation",
+      "complaints",
+      "reviews",
+      "users",
+      "shops",
+      "assistant",
+    ].includes(section)
   )
     notFound();
   return <AdminPanel key={section} section={section} />;

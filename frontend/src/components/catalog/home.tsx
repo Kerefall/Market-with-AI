@@ -12,6 +12,7 @@ import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { useMarket } from "@/lib/market-store";
 import { storeLink } from "@/lib/shopping";
+import { ReportButton } from "./report-button";
 import { EmptyState, ImagePlaceholder, ProductCard } from "./storefront-ui";
 
 export function StoreHome() {
@@ -178,6 +179,7 @@ export function StoreHome() {
               <ArrowRight size={14} />
             </Link>
           </Button>
+          {profile.id && <ReportButton kind="shop" id={profile.id} />}
         </div>
       </section>
     </div>

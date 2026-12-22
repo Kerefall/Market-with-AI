@@ -1,8 +1,13 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Catalog } from "@/components/catalog/catalog";
+import { shopMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = { title: "Каталог" };
+export async function generateMetadata({
+  searchParams,
+}: PageProps<"/catalog">): Promise<Metadata> {
+  return shopMetadata((await searchParams).shop, "/catalog", "Каталог");
+}
 
 export default async function CatalogPage({
   searchParams,

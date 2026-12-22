@@ -1,11 +1,14 @@
 import "@/components/ui/controls.css";
 import type { Metadata } from "next";
+import { siteUrl } from "@/lib/seo";
 import "./globals.css";
 import "./market-font.css";
 
 export const metadata: Metadata = {
-  title: "Маркетплейс с ИИ-помощником",
-  description: "Командный проект: маркетплейс с ИИ-помощником для продавцов.",
+  metadataBase: siteUrl,
+  title: { default: "Market — маркетплейс с ИИ-помощником", template: "%s | Market" },
+  description:
+    "Маркетплейс с ИИ-помощником Люсей для покупателей и продавцов.",
   icons: { icon: "/images/brand/market-icon.svg" },
 };
 

@@ -11,6 +11,9 @@ export class ApiError extends Error {
 const messages: Record<string, string> = {
   "content changed since review":
     "Автор изменил запись, пока вы её смотрели. Список обновлён: проверьте новую версию.",
+  "invalid complaint": "Опишите проблему в комментарии, до 1000 символов.",
+  "complaint target not found": "Этой записи уже нет на витрине.",
+  "complaint already resolved": "Эту жалобу уже разобрали. Список обновлён.",
   "draft cannot be moderated": "Это черновик: продавец ещё не отправил его на проверку.",
   "image must be uploaded to the site": "Загрузите изображение файлом: ссылки на другие сайты не принимаются.",
   "image storage limit reached": "Достигнут лимит загрузки изображений. Попробуйте завтра.",
