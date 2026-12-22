@@ -18,6 +18,7 @@ import (
 	"shopai/internal/notify"
 	"shopai/internal/order"
 	"shopai/internal/payment"
+	"shopai/internal/user"
 	"shopai/migrations"
 )
 
@@ -39,6 +40,12 @@ func main() {
 
 	if err := db.Migrate(ctx, pool, migrations.FS); err != nil {
 		log.Fatalf("migrate: %v", err)
+	}
+
+	if cfg.AdminPassword != "" {
+		if err := user.ReplaceDemoAdminPassword(ctx, pool, cfg.AdminPassword); err != nil {
+			log.Fatalf("ADMIN_PASSWORD: %v", err)
+		}
 	}
 
 	notify.SetAppURL(cfg.AppURL)

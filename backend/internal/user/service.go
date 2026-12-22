@@ -3,13 +3,13 @@ package user
 import (
 	"context"
 	"errors"
-	"net/mail"
 	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
 	"shopai/internal/auth"
+	"shopai/internal/httpx"
 )
 
 var (
@@ -37,7 +37,7 @@ func (s *Service) Register(ctx context.Context, email, password string, requeste
 		return nil, errors.Join(ErrInvalidInput, errors.New("invalid registration role"))
 	}
 	email = strings.ToLower(strings.TrimSpace(email))
-	if _, err := mail.ParseAddress(email); err != nil {
+	if !httpx.ValidEmail(email) {
 		return nil, errors.Join(ErrInvalidInput, errors.New("bad email"))
 	}
 	if err := validatePassword(password); err != nil {

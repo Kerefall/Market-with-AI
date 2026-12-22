@@ -3,6 +3,7 @@ package user
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -80,7 +81,7 @@ func TestPasswordFlows(t *testing.T) {
 				t.Fatalf("%s: %d, %v", table, count, err)
 			}
 		}
-		if _, err = repo.Create(ctx, seller.Email, "fixture", "seller"); err != ErrEmailTaken {
+		if _, err = repo.Create(ctx, seller.Email, "fixture", "seller"); !errors.Is(err, ErrEmailTaken) {
 			t.Fatalf("дубликат: %v", err)
 		}
 		if err = pool.QueryRow(ctx, "SELECT count(*) FROM shops WHERE owner_id=$1", seller.ID).Scan(&count); err != nil || count != 1 {

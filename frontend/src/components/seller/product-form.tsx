@@ -402,6 +402,24 @@ export function ProductForm({ product }: { product?: Product }) {
           </h1>
         </div>
       </header>
+      {product?.status === "rejected" && (
+        <div
+          role="status"
+          className="mb-4 rounded-lg border border-destructive/30 bg-white p-4 text-sm"
+        >
+          <p className="font-medium text-destructive">
+            Модератор отклонил товар
+          </p>
+          {product.rejectionReason && (
+            <p className="mt-1 whitespace-pre-line break-words">
+              Причина: {product.rejectionReason}
+            </p>
+          )}
+          <p className="seller-muted mt-1">
+            Исправьте карточку и снова отправьте её на модерацию.
+          </p>
+        </div>
+      )}
       <form onSubmit={submit}>
         <div className="seller-product-layout">
           <div className="seller-product-panels">
@@ -1129,6 +1147,13 @@ export function ProductForm({ product }: { product?: Product }) {
         {error && (
           <p role="alert" className="mt-4 text-destructive">
             {error}
+          </p>
+        )}
+        {product?.status === "published" && (
+          <p className="mt-4 text-sm text-muted-foreground">
+            Если изменить название, описание или фото, товар снова уйдёт на
+            модерацию и до одобрения пропадёт из каталога. Цена и остаток
+            обновятся сразу.
           </p>
         )}
         <div className="seller-form-actions">

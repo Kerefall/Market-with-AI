@@ -69,6 +69,7 @@ jobs:
           done
           echo "API не поднялся"; exit 1
       - run: bash scripts/smoke.sh
+      - run: bash scripts/scenario.sh
       - name: Логи API при ошибке
         if: failure()
         run: docker compose logs api

@@ -65,7 +65,8 @@ async function proxy(
         ? undefined
         : await request.arrayBuffer(),
       cache: "no-store",
-      signal: AbortSignal.timeout(40000),
+      // Уснувший бесплатный сервис Render отвечает на первый запрос примерно через минуту.
+      signal: AbortSignal.timeout(90000),
     });
     if (
       (endpoint === "auth/login" || endpoint === "me/password") &&

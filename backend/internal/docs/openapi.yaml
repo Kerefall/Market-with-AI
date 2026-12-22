@@ -131,6 +131,7 @@ components:
         description: { type: string }
         contacts: { type: string }
         status: { type: string, enum: [pending, approved, rejected, blocked] }
+        rejection_reason: { type: string, description: "Причина отказа или блокировки, есть только в этих статусах" }
         created_at: { type: string, format: date-time }
     ShopInput:
       type: object
@@ -226,6 +227,7 @@ components:
         price: { type: number }
         stock: { type: integer }
         status: { type: string, enum: [draft, pending, published, rejected] }
+        rejection_reason: { type: string, description: "Причина отказа модератора, есть только у отклонённого товара" }
         is_hidden: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -722,6 +724,7 @@ paths:
     patch:
       tags: [Seller products]
       summary: Редактировать товар (частичное обновление)
+      description: Если у опубликованного товара меняется название, описание или набор фото, он получает статус pending и пропадает из каталога до одобрения. Цена, остаток и остальные поля меняются сразу.
       security: [{ bearerAuth: [] }]
       requestBody:
         content:
@@ -956,7 +959,7 @@ paths:
     post:
       tags: [AI]
       summary: Подсказка цены по похожим товарам площадки
-      description: Цифры считаются по БД (товары той же категории), ИИ только объясняет рекомендацию.
+      description: Цифры считаются по БД, ИИ только объясняет рекомендацию. Сравнение идёт с товарами категории с похожим названием, а если их меньше трёх — со всей категорией.
       security: [{ bearerAuth: [] }]
       requestBody:
         content:
@@ -981,6 +984,7 @@ paths:
                   avg: { type: number }
                   max: { type: number }
                   suggested_price: { type: number }
+                  basis: { type: string, enum: [similar, category] }
                   explanation: { type: string }
                   provider: { type: string }
   /api/catalog/products:
@@ -1127,6 +1131,56 @@ paths:
                   summary: { type: string, nullable: true }
                   count: { type: integer }
                   provider: { type: string }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/catalog/assistant:
+    post:
+      tags: [Catalog]
+      summary: Помощник покупателя Люся
+      description: |
+        Без авторизации, диалог на сервере не хранится: клиент передаёт историю сам, последнее сообщение — от покупателя.
+        Товары и цены берутся из каталога. При provider = catalog ответ собран поиском, без модели
+        (модель не подключена, недоступна, превышен общий лимит или она назвала цену, которой нет в каталоге).
+        Лимит — 15 в минуту с IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messages]
+              properties:
+                shop_id: { type: integer, description: "Магазин витрины; 0 или нет поля — все магазины" }
+                messages:
+                  type: array
+                  maxItems: 40
+                  items:
+                    type: object
+                    required: [role, text]
+                    properties:
+                      role: { type: string, enum: [user, assistant] }
+                      text: { type: string, maxLength: 2000 }
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  text: { type: string }
+                  provider: { type: string }
+                  products:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        name: { type: string }
+                        price: { type: number }
+                        original_price: { type: number }
+                        stock: { type: integer }
+                        photo: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
   /api/catalog/events:
     post:

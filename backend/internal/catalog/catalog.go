@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,30 +40,33 @@ type Product struct {
 	Tags        string    `json:"tags"`
 	Variants    string    `json:"variants"`
 
-	ID            int64       `json:"id"`
-	ShopID        int64       `json:"shop_id"`
-	CategoryID    *int64      `json:"category_id"`
-	Name          string      `json:"name"`
-	Description   string      `json:"description"`
-	Price         float64     `json:"price"`
-	OriginalPrice float64     `json:"original_price,omitempty"`
-	Stock         int         `json:"stock"`
-	Status        string      `json:"status"` // pending | published | rejected
-	IsHidden      bool        `json:"is_hidden"`
-	CreatedAt     time.Time   `json:"created_at"`
-	UpdatedAt     time.Time   `json:"updated_at"`
-	Images        []Image     `json:"images"`
-	Attributes    []Attribute `json:"attributes"`
+	ID            int64   `json:"id"`
+	ShopID        int64   `json:"shop_id"`
+	CategoryID    *int64  `json:"category_id"`
+	Name          string  `json:"name"`
+	Description   string  `json:"description"`
+	Price         float64 `json:"price"`
+	OriginalPrice float64 `json:"original_price,omitempty"`
+	Stock         int     `json:"stock"`
+	Status        string  `json:"status"` // pending | published | rejected
+	// Причина отказа модератора, заполнена только у отклонённого товара.
+	RejectionReason string      `json:"rejection_reason,omitempty"`
+	IsHidden        bool        `json:"is_hidden"`
+	CreatedAt       time.Time   `json:"created_at"`
+	UpdatedAt       time.Time   `json:"updated_at"`
+	Images          []Image     `json:"images"`
+	Attributes      []Attribute `json:"attributes"`
 }
 
-const productCols = "p.id, p.shop_id, p.category_id, p.name, p.description, p.price::float8, p.stock, p.status, p.is_hidden, p.created_at, p.updated_at, p.sku, p.brand, p.details, p.tags, p.variants, p.variant_rows"
+const productCols = "p.id, p.shop_id, p.category_id, p.name, p.description, p.price::float8, p.stock, p.status, p.is_hidden, p.created_at, p.updated_at, p.sku, p.brand, p.details, p.tags, p.variants, p.variant_rows, " +
+	"CASE WHEN p.status='rejected' THEN COALESCE((SELECT m.reason FROM moderation_records m WHERE m.product_id=p.id AND m.decision=p.status ORDER BY m.id DESC LIMIT 1),'') ELSE '' END"
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanProduct(s scanner) (*Product, error) {
 	var p Product
 	err := s.Scan(&p.ID, &p.ShopID, &p.CategoryID, &p.Name, &p.Description, &p.Price,
-		&p.Stock, &p.Status, &p.IsHidden, &p.CreatedAt, &p.UpdatedAt, &p.SKU, &p.Brand, &p.Details, &p.Tags, &p.Variants, &p.VariantRows)
+		&p.Stock, &p.Status, &p.IsHidden, &p.CreatedAt, &p.UpdatedAt, &p.SKU, &p.Brand, &p.Details, &p.Tags, &p.Variants, &p.VariantRows, &p.RejectionReason)
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +144,11 @@ func (h *Handler) own(ctx context.Context, shopID, id int64) (*Product, error) {
 
 // ---------- Селлер ----------
 
+const (
+	maxPrice = 1_000_000_000
+	maxStock = 1_000_000
+)
+
 type productInput struct {
 	VariantRows *[]Variant `json:"variant_rows"`
 	Status      *string    `json:"status"`
@@ -188,11 +197,11 @@ func (in *productInput) validate() string {
 		}
 		in.Name = &n
 	}
-	if in.Price != nil && *in.Price < 0 {
-		return "price must be >= 0"
+	if in.Price != nil && (*in.Price < 0 || *in.Price > maxPrice) {
+		return "price must be between 0 and 1000000000"
 	}
-	if in.Stock != nil && *in.Stock < 0 {
-		return "stock must be >= 0"
+	if in.Stock != nil && (*in.Stock < 0 || *in.Stock > maxStock) {
+		return "stock must be between 0 and 1000000"
 	}
 	if in.Images != nil {
 		if len(*in.Images) > 5 {
@@ -201,6 +210,9 @@ func (in *productInput) validate() string {
 		for _, u := range *in.Images {
 			if strings.TrimSpace(u) == "" {
 				return "image url must not be empty"
+			}
+			if !strings.HasPrefix(u, "/") && !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
+				return "image url must start with / or http"
 			}
 		}
 	}
@@ -212,6 +224,24 @@ func (in *productInput) validate() string {
 		}
 	}
 	return ""
+}
+
+// needsReview сообщает, меняет ли правка то, что проверял модератор: название, описание или фото.
+// Крайние пробелы и порядок фото не считаются изменением.
+func (in *productInput) needsReview(name, description string, images []string) bool {
+	if in.Name != nil && strings.TrimSpace(*in.Name) != strings.TrimSpace(name) {
+		return true
+	}
+	if in.Description != nil && strings.TrimSpace(*in.Description) != strings.TrimSpace(description) {
+		return true
+	}
+	if in.Images == nil {
+		return false
+	}
+	was, now := slices.Clone(images), slices.Clone(*in.Images)
+	slices.Sort(was)
+	slices.Sort(now)
+	return !slices.Equal(was, now)
 }
 
 func replaceExtras(ctx context.Context, tx pgx.Tx, id int64, in *productInput) error {
@@ -429,13 +459,23 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(ctx)
 
 	var oldStock int
-	if err := tx.QueryRow(ctx, "SELECT stock FROM products WHERE id=$1 AND shop_id=$2 AND deleted_at IS NULL FOR UPDATE", id, shopID).Scan(&oldStock); err != nil {
+	var oldStatus, oldName, oldDescription string
+	var oldImages []string
+	if err := tx.QueryRow(ctx, `SELECT stock, status, name, description,
+		  ARRAY(SELECT url FROM product_images WHERE product_id = products.id)
+		FROM products WHERE id=$1 AND shop_id=$2 AND deleted_at IS NULL FOR UPDATE`, id, shopID).
+		Scan(&oldStock, &oldStatus, &oldName, &oldDescription, &oldImages); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			httpx.Error(w, http.StatusNotFound, "product not found")
 		} else {
 			httpx.Internal(w, err)
 		}
 		return
+	}
+	// Одобренный товар нельзя незаметно подменить: после такой правки он снова ждёт модерации.
+	if oldStatus == "published" && in.Status == nil && in.needsReview(oldName, oldDescription, oldImages) {
+		pending := "pending"
+		in.Status = &pending
 	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE products SET

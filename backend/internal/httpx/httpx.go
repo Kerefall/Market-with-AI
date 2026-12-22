@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/mail"
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
@@ -22,6 +23,12 @@ func Error(w http.ResponseWriter, status int, msg string) {
 }
 
 func Internal(w http.ResponseWriter, err error) {
+	// 22021 — недопустимые символы (например, нулевой байт), 22003 — число не помещается в столбец.
+	// Это ошибка во входных данных, а не сбой сервера.
+	if code := PgCode(err); code == "22021" || code == "22003" {
+		Error(w, http.StatusBadRequest, "invalid value")
+		return
+	}
 	log.Printf("internal error: %v", err)
 	Error(w, http.StatusInternalServerError, "internal error")
 }
@@ -34,6 +41,12 @@ func Decode(w http.ResponseWriter, r *http.Request, v any) bool {
 		return false
 	}
 	return true
+}
+
+// ValidEmail принимает только сам адрес, без имени: «Анна <a@b.ru>» не подойдёт.
+func ValidEmail(s string) bool {
+	a, err := mail.ParseAddress(s)
+	return err == nil && a.Address == s && len(s) <= 254
 }
 
 func IDParam(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {

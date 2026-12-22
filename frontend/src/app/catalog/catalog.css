@@ -2688,6 +2688,52 @@
   background: var(--accent);
   border-radius: 16px 16px 4px 16px;
 }
+.shop-lucy-products {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.shop-lucy-products a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.shop-lucy-products a:is(:hover, :focus-visible) {
+  border-color: var(--primary);
+}
+.shop-lucy-products img,
+.shop-lucy-no-photo {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  object-fit: cover;
+  border-radius: 10px;
+  background: var(--secondary);
+}
+.shop-lucy-products a > span:last-child {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+.shop-lucy-products del {
+  margin-left: 8px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+.shop-lucy-error {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--destructive);
+}
+.shop-lucy-error button {
+  margin-top: 4px;
+  text-decoration: underline;
+}
 .shop-lucy-typing {
   display: flex;
   align-items: center;

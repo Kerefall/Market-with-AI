@@ -22,6 +22,7 @@ services:
       PORT: "8080"
       DATABASE_URL: postgres://shop:shop@db:5432/shopai?sslmode=disable
       JWT_SECRET: dev-secret-change-me-please-32chars
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       CORS_ORIGIN: "http://127.0.0.1:3000"
       UPLOAD_DIR: /uploads
       # ИИ: раскомментируйте и укажите ключ, иначе работает демо-режим

@@ -14,7 +14,9 @@ type Config struct {
 	Port        string
 	DatabaseURL string
 	JWTSecret   string
-	CORSOrigin  string
+	// Пароль демо-администратора вместо известного всем из репозитория. Пусто — не менять.
+	AdminPassword string
+	CORSOrigin    string
 	// ИИ: любой OpenAI-совместимый API. Если LLM_API_URL пуст, работает демо-режим (шаблоны).
 	LLMURL   string
 	LLMKey   string
@@ -53,13 +55,14 @@ const defaultTrustedProxies = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.
 
 func Load() (*Config, error) {
 	c := &Config{
-		Port:        getenv("PORT", "8080"),
-		DatabaseURL: os.Getenv("DATABASE_URL"),
-		JWTSecret:   os.Getenv("JWT_SECRET"),
-		CORSOrigin:  getenv("CORS_ORIGIN", "*"),
-		LLMURL:      os.Getenv("LLM_API_URL"),
-		LLMKey:      os.Getenv("LLM_API_KEY"),
-		LLMModel:    getenv("LLM_MODEL", "gpt-4o-mini"),
+		Port:          getenv("PORT", "8080"),
+		DatabaseURL:   os.Getenv("DATABASE_URL"),
+		JWTSecret:     os.Getenv("JWT_SECRET"),
+		AdminPassword: os.Getenv("ADMIN_PASSWORD"),
+		CORSOrigin:    getenv("CORS_ORIGIN", "*"),
+		LLMURL:        os.Getenv("LLM_API_URL"),
+		LLMKey:        os.Getenv("LLM_API_KEY"),
+		LLMModel:      getenv("LLM_MODEL", "gpt-4o-mini"),
 
 		CPPublicID:   os.Getenv("CLOUDPAYMENTS_PUBLIC_ID"),
 		CPAPISecret:  os.Getenv("CLOUDPAYMENTS_API_SECRET"),

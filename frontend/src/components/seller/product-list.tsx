@@ -161,6 +161,12 @@ export function ProductList() {
                         ? "Скрыт"
                         : statuses[product.status]}
                     </Badge>
+                    {product.status === "rejected" &&
+                      product.rejectionReason && (
+                        <p className="mt-1 max-w-56 whitespace-normal break-words text-xs text-muted-foreground">
+                          Причина: {product.rejectionReason}
+                        </p>
+                      )}
                   </td>
                   <td>
                     <RowMenu

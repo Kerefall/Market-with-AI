@@ -30,6 +30,7 @@ export type Product = {
   photo: string;
   status: "draft" | "pending" | "published" | "rejected";
   isHidden?: boolean;
+  rejectionReason?: string;
   sku?: string;
   brand?: string;
   images?: string[];
@@ -47,6 +48,7 @@ export type Product = {
 export type StoreProfile = {
   id?: string;
   status?: "pending" | "approved" | "rejected" | "blocked";
+  rejectionReason?: string;
   name: string;
   description: string;
   phone?: string;
@@ -80,6 +82,7 @@ export type ApiProduct = {
   stock: number;
   status: Product["status"];
   is_hidden: boolean;
+  rejection_reason?: string;
   sku: string;
   brand: string;
   details: string;
@@ -98,6 +101,7 @@ type ApiShop = {
   hero_image_url?: string;
   footer_image_url?: string;
   status: StoreProfile["status"];
+  rejection_reason?: string;
   phone?: string;
   email?: string;
   legal_form?: string;
@@ -202,6 +206,7 @@ function profileFromApi(shop: ApiShop): StoreProfile {
     heroImage: shop.hero_image_url ?? "",
     footerImage: shop.footer_image_url ?? "",
     status: shop.status,
+    rejectionReason: shop.rejection_reason ?? "",
     phone: shop.phone ?? "",
     email: shop.email ?? "",
     legalForm: shop.legal_form ?? "",
@@ -229,6 +234,7 @@ export function productFromApi(
     stock: product.stock,
     status: product.status,
     isHidden: product.is_hidden,
+    rejectionReason: product.rejection_reason ?? "",
     photo: images[0] ?? "",
     images,
     sku: product.sku,

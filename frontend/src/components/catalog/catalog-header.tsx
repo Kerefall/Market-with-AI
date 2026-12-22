@@ -87,7 +87,7 @@ export function CatalogHeader() {
             </form>
           </div>
           <div className="shop-header-actions">
-            <BuyerAssistant key={profile.id ?? "store"} />
+            <BuyerAssistant key={profile.id ?? "store"} shopId={profile.id} ready={ready} />
             {user ? (
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild>

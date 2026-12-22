@@ -48,7 +48,8 @@ func (c *httpClient) Complete(ctx context.Context, system, user string) (string,
 			{"role": "system", "content": system},
 			{"role": "user", "content": user},
 		},
-		"temperature": 0.7,
+		// Невысокая температура: в карточке товара важнее точность фактов, чем разнообразие.
+		"temperature": 0.4,
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
