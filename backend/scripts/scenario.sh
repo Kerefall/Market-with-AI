@@ -46,7 +46,6 @@ cleanup() { call 200 PATCH "/api/admin/shops/$SHOP/status" "$A" '{"status":"bloc
 trap cleanup EXIT
 call 200 POST "/api/admin/shops/$SHOP/moderate" "$A" '{"decision":"approved"}' >/dev/null
 call 200 POST "/api/admin/products/$P/moderate" "$A" '{"decision":"published"}' >/dev/null
-check "помощник находит товар" "$(call 200 POST /api/catalog/assistant "" "{\"shop_id\":$SHOP,\"messages\":[{\"role\":\"user\",\"text\":\"Покажи /catalog/$P\"}]}" | jq -r '.products[0].id')" "$P"
 check "карточка открыта покупателю" "$(call 200 GET "/api/catalog/products/$P" | jq -r .price)" 1000
 
 echo "3. Каталог: поиск, фильтры, сортировка"
@@ -60,6 +59,8 @@ check "сначала дороже" "$(call 200 GET '/api/catalog/products?sort=
 echo "4. Покупатель: регистрация, заказ, оплата"
 call 201 POST /api/auth/register "" "{\"email\":\"$BUYER\",\"password\":\"$PASS\",\"role\":\"buyer\"}" >/dev/null
 B=$(login "$BUYER" "$PASS")
+call 401 POST /api/catalog/assistant "" "{\"shop_id\":$SHOP,\"messages\":[{\"role\":\"user\",\"text\":\"Покажи /catalog/$P\"}]}" >/dev/null; echo "  ✓ гостю помощник недоступен"
+check "помощник находит товар" "$(call 200 POST /api/catalog/assistant "$B" "{\"shop_id\":$SHOP,\"messages\":[{\"role\":\"user\",\"text\":\"Покажи /catalog/$P\"}]}" | jq -r '.products[0].id')" "$P"
 call 403 GET /api/seller/orders "$B" >/dev/null; echo "  ✓ кабинет продавца покупателю закрыт"
 ORDER=$(call 201 POST /api/orders "$B" "{\"customer_name\":\"Проверка\",\"customer_phone\":\"+79990000000\",\"customer_email\":\"$BUYER\",\"delivery_address\":\"Екатеринбург, ул. Тестовая, 1\",\"items\":[{\"product_id\":$P,\"quantity\":2}]}")
 NUM=$(jq -r '.orders[0].number' <<<"$ORDER"); OID=$(jq -r '.orders[0].id' <<<"$ORDER")
