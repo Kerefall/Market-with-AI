@@ -115,6 +115,12 @@ async function proxy(
       signal: AbortSignal.timeout(90000),
     });
     if (upstream.ok) runJobsAfter(request.method, endpoint);
+    // Выход на всех устройствах завершает и этот сеанс.
+    if (endpoint === "me/sessions/revoke" && upstream.ok) {
+      const response = NextResponse.json({ ok: true });
+      response.cookies.set(cookieName, "", { ...cookieOptions, maxAge: 0 });
+      return response;
+    }
     // Смена email завершает прежние сессии: новый токен кладём в cookie, странице его не показываем.
     if (endpoint === "me" && request.method === "PATCH" && upstream.ok) {
       const { token: next, ...user } = await upstream.json();

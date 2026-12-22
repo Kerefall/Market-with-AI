@@ -16,7 +16,7 @@ func (h *Handler) Products(w http.ResponseWriter, r *http.Request) {
 	h.list(w, r, query, r.URL.Query().Get("status"), id, limit, offset)
 }
 
-// list отдаёт строки запроса, каждая из которых — готовый JSON-объект.
+// list отдаёт строки запроса, каждая из которых — готовый JSON-объект, с пометками автопроверки.
 func (h *Handler) list(w http.ResponseWriter, r *http.Request, query string, args ...any) {
 	rows, err := h.pool.Query(r.Context(), query, args...)
 	if err != nil {
@@ -31,6 +31,10 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request, query string, arg
 			httpx.Internal(w, err)
 			return
 		}
+		if item, err = withFlags(item); err != nil {
+			httpx.Internal(w, err)
+			return
+		}
 		items = append(items, item)
 	}
 	if err = rows.Err(); err != nil {
@@ -42,6 +46,12 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request, query string, arg
 func (h *Handler) Shops(w http.ResponseWriter, r *http.Request) {
 	limit, offset := httpx.Paging(r)
 	h.list(w, r, `SELECT to_jsonb(s)||jsonb_build_object('last_decision',(SELECT jsonb_build_object('decision',m.decision,'reason',m.reason,'created_at',m.created_at) FROM moderation_records m WHERE m.shop_id=s.id ORDER BY m.id DESC LIMIT 1),'owner_email',u.email,'owner_blocked',u.is_blocked,'owner_name',u.display_name,'products_count',(SELECT count(*) FROM products p WHERE p.shop_id=s.id AND p.deleted_at IS NULL)) FROM shops s JOIN users u ON u.id=s.owner_id WHERE ($1='' OR s.status=$1) ORDER BY (s.status='pending' OR s.pending_changes IS NOT NULL) DESC,s.created_at DESC,s.id DESC LIMIT $2 OFFSET $3`, r.URL.Query().Get("status"), limit, offset)
+}
+
+// Reviews: GET /api/admin/reviews?status=pending
+func (h *Handler) Reviews(w http.ResponseWriter, r *http.Request) {
+	limit, offset := httpx.Paging(r)
+	h.list(w, r, `SELECT to_jsonb(r)||jsonb_build_object('product_name',p.name,'shop_name',s.name,'author',COALESCE(NULLIF(u.display_name,''),'Покупатель')) FROM reviews r JOIN products p ON p.id=r.product_id JOIN shops s ON s.id=p.shop_id JOIN users u ON u.id=r.user_id WHERE ($1='' OR r.status=$1) ORDER BY r.status='pending' DESC,r.created_at DESC LIMIT $2 OFFSET $3`, r.URL.Query().Get("status"), limit, offset)
 }
 
 type AssistantSettings struct {

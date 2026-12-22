@@ -13,6 +13,7 @@
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
     "test:shopping": "node --experimental-strip-types --test tests/shopping-storage.test.mjs",
+    "test:import": "node --experimental-strip-types --test tests/product-import.test.mjs",
     "test:analytics": "node --experimental-strip-types --test tests/sales-series.test.mjs"
   },
   "dependencies": {

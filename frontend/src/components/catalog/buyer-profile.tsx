@@ -199,6 +199,24 @@ export function BuyerProfile() {
               <LogOut size={16} />
               Выйти из аккаунта
             </button>
+            <button
+              type="button"
+              className="shop-profile-logout"
+              onClick={async () => {
+                try {
+                  await api("/me/sessions/revoke", { method: "POST" });
+                  router.replace(storeLink("/buyer/login", profile.id));
+                  router.refresh();
+                } catch (e) {
+                  setError(
+                    e instanceof Error ? e.message : "Не удалось выйти.",
+                  );
+                }
+              }}
+            >
+              <LogOut size={16} />
+              Выйти на всех устройствах
+            </button>
           </form>
         </section>
         <section className="shop-profile-card shop-profile-addresses">

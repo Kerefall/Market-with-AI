@@ -196,6 +196,7 @@ export function CatalogFooter() {
       <div>
         <Link href={storeLink("/catalog", profile.id)}>Каталог</Link>
         <Link href={storeLink("/catalog/orders", profile.id)}>Заказы</Link>
+        <Link href="/login">Продавцам</Link>
       </div>
     </footer>
   );

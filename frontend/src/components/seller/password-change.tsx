@@ -1,4 +1,5 @@
 "use client";
+import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { KeyRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,10 +12,23 @@ import { FormDialog } from "./seller-ui";
 import "../auth/auth.css";
 
 export function PasswordChange() {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
+  async function revoke() {
+    setPending(true);
+    setError("");
+    try {
+      await api("/me/sessions/revoke", { method: "POST" });
+      router.replace("/login");
+      router.refresh();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Не удалось выйти.");
+      setPending(false);
+    }
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -97,6 +111,14 @@ export function PasswordChange() {
                 {error}
               </p>
             )}
+            <button
+              type="button"
+              className="seller-revoke"
+              disabled={pending}
+              onClick={revoke}
+            >
+              Выйти на всех устройствах
+            </button>
             <div className="seller-form-actions">
               <Button disabled={pending}>
                 {pending ? "Сохранение..." : "Сохранить"}

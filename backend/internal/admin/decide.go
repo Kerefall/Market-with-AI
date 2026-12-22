@@ -57,7 +57,7 @@ func (h *Handler) decide(w http.ResponseWriter, r *http.Request, allowed []strin
 		httpx.Error(w, http.StatusBadRequest, "decision must be one of: "+strings.Join(allowed, ", "))
 		return
 	}
-	if (in.Decision == "rejected" || in.Decision == "blocked") && in.Reason == "" {
+	if (in.Decision == "rejected" || in.Decision == "blocked" || in.Decision == "accepted") && in.Reason == "" {
 		httpx.Error(w, http.StatusBadRequest, "reason is required when rejecting")
 		return
 	}
@@ -152,53 +152,57 @@ func decideShop(ctx context.Context, tx pgx.Tx, id, moderator int64, in decision
 
 // ModerateProduct: POST /api/admin/products/{id}/moderate {"decision":"published|rejected","reason":"...","version":1}
 func (h *Handler) ModerateProduct(w http.ResponseWriter, r *http.Request) {
-	h.decide(w, r, []string{"published", "rejected"}, func(ctx context.Context, tx pgx.Tx, id, moderator int64, in decisionInput) error {
-		var status, name, email string
-		var version int
-		err := tx.QueryRow(ctx, `SELECT p.status, p.name, p.content_version, u.email
-			FROM products p JOIN shops s ON s.id = p.shop_id JOIN users u ON u.id = s.owner_id
-			WHERE p.id = $1 AND p.deleted_at IS NULL FOR UPDATE OF p`, id).Scan(&status, &name, &version, &email)
-		if err != nil {
-			return noRows(err)
-		}
-		if status == "draft" {
-			return errDraft
-		}
-		if in.Version != nil && *in.Version != version {
-			return errChanged
-		}
-		if _, err = tx.Exec(ctx, "UPDATE products SET status = $2, updated_at = now() WHERE id = $1", id, in.Decision); err != nil {
-			return err
-		}
-		if _, err = tx.Exec(ctx, "INSERT INTO moderation_records (product_id, moderator_id, decision, reason) VALUES ($1, $2, $3, $4)",
-			id, moderator, in.Decision, in.Reason); err != nil {
-			return err
-		}
-		if in.Decision != "rejected" {
-			return nil
-		}
-		subject, body := notify.ContentRejected("Товар", name, in.Reason, "/seller/products")
-		return notify.Enqueue(ctx, tx, email, subject, body)
-	})
+	h.decide(w, r, []string{"published", "rejected"}, decideProduct)
+}
+
+func decideProduct(ctx context.Context, tx pgx.Tx, id, moderator int64, in decisionInput) error {
+	var status, name, email string
+	var version int
+	err := tx.QueryRow(ctx, `SELECT p.status, p.name, p.content_version, u.email
+		FROM products p JOIN shops s ON s.id = p.shop_id JOIN users u ON u.id = s.owner_id
+		WHERE p.id = $1 AND p.deleted_at IS NULL FOR UPDATE OF p`, id).Scan(&status, &name, &version, &email)
+	if err != nil {
+		return noRows(err)
+	}
+	if status == "draft" {
+		return errDraft
+	}
+	if in.Version != nil && *in.Version != version {
+		return errChanged
+	}
+	if _, err = tx.Exec(ctx, "UPDATE products SET status = $2, updated_at = now() WHERE id = $1", id, in.Decision); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO moderation_records (product_id, moderator_id, decision, reason) VALUES ($1, $2, $3, $4)",
+		id, moderator, in.Decision, in.Reason); err != nil {
+		return err
+	}
+	if in.Decision != "rejected" {
+		return nil
+	}
+	subject, body := notify.ContentRejected("Товар", name, in.Reason, "/seller/products")
+	return notify.Enqueue(ctx, tx, email, subject, body)
 }
 
 // ModerateReview: PATCH /api/admin/reviews/{id} {"status":"published|rejected","reason":"...","version":1}
 func (h *Handler) ModerateReview(w http.ResponseWriter, r *http.Request) {
-	h.decide(w, r, []string{"published", "rejected"}, func(ctx context.Context, tx pgx.Tx, id, moderator int64, in decisionInput) error {
-		var version int
-		if err := tx.QueryRow(ctx, "SELECT content_version FROM reviews WHERE id = $1 FOR UPDATE", id).Scan(&version); err != nil {
-			return noRows(err)
-		}
-		if in.Version != nil && *in.Version != version {
-			return errChanged
-		}
-		if _, err := tx.Exec(ctx, "UPDATE reviews SET status = $2, reason = $3 WHERE id = $1", id, in.Decision, in.Reason); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, "INSERT INTO moderation_records (review_id, moderator_id, decision, reason) VALUES ($1, $2, $3, $4)",
-			id, moderator, in.Decision, in.Reason)
+	h.decide(w, r, []string{"published", "rejected"}, decideReview)
+}
+
+func decideReview(ctx context.Context, tx pgx.Tx, id, moderator int64, in decisionInput) error {
+	var version int
+	if err := tx.QueryRow(ctx, "SELECT content_version FROM reviews WHERE id = $1 FOR UPDATE", id).Scan(&version); err != nil {
+		return noRows(err)
+	}
+	if in.Version != nil && *in.Version != version {
+		return errChanged
+	}
+	if _, err := tx.Exec(ctx, "UPDATE reviews SET status = $2, reason = $3 WHERE id = $1", id, in.Decision, in.Reason); err != nil {
 		return err
-	})
+	}
+	_, err := tx.Exec(ctx, "INSERT INTO moderation_records (review_id, moderator_id, decision, reason) VALUES ($1, $2, $3, $4)",
+		id, moderator, in.Decision, in.Reason)
+	return err
 }
 
 // ModerateCollection: PATCH /api/admin/collections/{id} {"status":"published|rejected","reason":"...","version":1}

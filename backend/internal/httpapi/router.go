@@ -51,9 +51,18 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 			return ""
 		}
 	}
-	loginByIP := limit(10, time.Minute, ipKey)
-	loginByEmail := limit(20, 15*time.Minute, bodyEmailKey("email"))
-	registerByIP := limit(10, time.Hour, ipKey)
+	// Вход, регистрация и письма: счётчик в базе, общий для всех экземпляров API (на Vercel их несколько).
+	shared := func(name string, n int, per time.Duration, key ratelimit.KeyFunc, onlyFailed bool) func(http.Handler) http.Handler {
+		if !cfg.RateLimit {
+			return func(h http.Handler) http.Handler { return h }
+		}
+		return ratelimit.NewShared(pool, name, n, per).Middleware(key, onlyFailed)
+	}
+	// Удачные входы попытку не тратят.
+	loginByIP := shared("login-ip", 10, time.Minute, ipKey, true)
+	loginByEmail := shared("login-email", 20, 15*time.Minute, bodyEmailKey("email"), true)
+	registerByIP := shared("register-ip", 10, time.Hour, ipKey, false)
+	complaintsByIP := shared("complaint-ip", 10, time.Hour, ipKey, false)
 	eventsByIP := limit(120, time.Minute, ipKey)
 	ordersByIP := limit(20, time.Minute, ipKey)
 	// Письмо о заказе уходит на указанный адрес: чужой ящик нельзя завалить заказами.
@@ -66,9 +75,9 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 	summaryByIP := limit(60, time.Minute, ipKey)
 	assistantByIP := limit(15, time.Minute, ipKey)
 	// Восстановление пароля: не больше 3 писем в час на один адрес, чтобы им нельзя было заспамить ящик.
-	forgotByIP := limit(10, time.Hour, ipKey)
-	forgotByEmail := limit(3, time.Hour, bodyEmailKey("email"))
-	resetByIP := limit(10, time.Minute, ipKey)
+	forgotByIP := shared("forgot-ip", 10, time.Hour, ipKey, false)
+	forgotByEmail := shared("forgot-email", 3, time.Hour, bodyEmailKey("email"), false)
+	resetByIP := shared("reset-ip", 10, time.Minute, ipKey, false)
 	// Смена пароля требует текущий пароль: ограничиваем подбор по угнанной сессии.
 	userKey := func(r *http.Request) string {
 		if c := auth.FromContext(r.Context()); c != nil {
@@ -76,7 +85,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 		}
 		return ""
 	}
-	changePasswordByUser := limit(10, 15*time.Minute, userKey)
+	changePasswordByUser := shared("password-user", 10, 15*time.Minute, userKey, false)
 	profileByUser := limit(30, 15*time.Minute, userKey)
 	uploadsByUser := limit(60, 10*time.Minute, userKey)
 
@@ -141,6 +150,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 		r.With(ordersByIP, ordersByEmail, auth.Optional(cfg.JWTSecret), auth.ValidateUser(pool)).Post("/orders", orderH.Create)
 		r.With(auth.Optional(cfg.JWTSecret), auth.ValidateUser(pool)).Get("/catalog/products/{id}/reviews", reviewH.List)
 		r.With(summaryByIP).Get("/catalog/products/{id}/reviews/summary", aiH.ReviewSummary)
+		r.With(complaintsByIP, auth.Optional(cfg.JWTSecret), auth.ValidateUser(pool)).Post("/complaints", adminH.Complain)
 		r.With(quoteByIP).Post("/promotions/quote", promotionH.Quote)
 		r.With(orderLookupByIP).Get("/orders/{number}", orderH.Track)
 
@@ -161,6 +171,7 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 			r.Get("/me", userH.Me)
 			r.With(profileByUser).Patch("/me", userH.UpdateMe)
 			r.With(changePasswordByUser).Post("/me/password", userH.ChangePassword)
+			r.Post("/me/sessions/revoke", userH.RevokeSessions)
 			r.Get("/buyer/addresses", buyerH.Addresses)
 			r.Post("/buyer/addresses", buyerH.Addresses)
 			r.Delete("/buyer/addresses/{id}", buyerH.DeleteAddress)
@@ -228,8 +239,10 @@ func NewRouter(pool *pgxpool.Pool, cfg *config.Config) http.Handler {
 				r.Get("/admin/products", adminH.Products)
 				r.Get("/admin/shops", adminH.Shops)
 				r.Patch("/admin/shops/{id}/status", adminH.ShopStatus)
-				r.Get("/admin/reviews", reviewH.AdminList)
+				r.Get("/admin/reviews", adminH.Reviews)
 				r.Patch("/admin/reviews/{id}", adminH.ModerateReview)
+				r.Get("/admin/complaints", adminH.Complaints)
+				r.Patch("/admin/complaints/{id}", adminH.ResolveComplaint)
 				r.Get("/admin/collections", adminH.Collections)
 				r.Patch("/admin/collections/{id}", adminH.ModerateCollection)
 				r.Get("/admin/assistant-settings", adminH.AssistantSettings)

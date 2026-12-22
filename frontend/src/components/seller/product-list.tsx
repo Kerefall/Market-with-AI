@@ -15,6 +15,7 @@ import {
   useMarket,
   type Product,
 } from "@/lib/market-store";
+import { ProductImport } from "./product-import";
 import {
   Badge,
   FormDialog,
@@ -72,12 +73,15 @@ export function ProductList() {
         }
       >
         {productFormsEnabled && hasShop && (
-          <Button asChild>
-            <Link href="/seller/products/new">
-              <Plus size={16} />
-              Добавить товар
-            </Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <ProductImport />
+            <Button asChild>
+              <Link href="/seller/products/new">
+                <Plus size={16} />
+                Добавить товар
+              </Link>
+            </Button>
+          </div>
         )}
       </PageHeader>
       <Panel

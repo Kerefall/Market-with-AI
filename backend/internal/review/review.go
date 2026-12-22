@@ -110,26 +110,3 @@ func (h *Handler) Save(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.JSON(w, 200, result)
 }
-func (h *Handler) AdminList(w http.ResponseWriter, r *http.Request) {
-	limit, offset := httpx.Paging(r)
-	rows, err := h.pool.Query(r.Context(), `SELECT to_jsonb(r)||jsonb_build_object('product_name',p.name,'shop_name',s.name,'author',COALESCE(NULLIF(u.display_name,''),'Покупатель')) FROM reviews r JOIN products p ON p.id=r.product_id JOIN shops s ON s.id=p.shop_id JOIN users u ON u.id=r.user_id WHERE ($1='' OR r.status=$1) ORDER BY r.status='pending' DESC,r.created_at DESC LIMIT $2 OFFSET $3`, r.URL.Query().Get("status"), limit, offset)
-	if err != nil {
-		httpx.Internal(w, err)
-		return
-	}
-	defer rows.Close()
-	items := []json.RawMessage{}
-	for rows.Next() {
-		var item json.RawMessage
-		if err = rows.Scan(&item); err != nil {
-			httpx.Internal(w, err)
-			return
-		}
-		items = append(items, item)
-	}
-	if err = rows.Err(); err != nil {
-		httpx.Internal(w, err)
-		return
-	}
-	httpx.JSON(w, 200, items)
-}

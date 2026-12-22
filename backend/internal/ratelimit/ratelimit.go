@@ -95,15 +95,15 @@ func (l *Limiter) Middleware(key KeyFunc) func(http.Handler) http.Handler {
 				return
 			}
 			if ok, wait := l.Allow(k); !ok {
-				secs := int(math.Ceil(wait.Seconds()))
-				if secs < 1 {
-					secs = 1
-				}
-				w.Header().Set("Retry-After", strconv.Itoa(secs))
-				httpx.Error(w, http.StatusTooManyRequests, "too many requests")
+				reject(w, wait)
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func reject(w http.ResponseWriter, wait time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))
+	httpx.Error(w, http.StatusTooManyRequests, "too many requests")
 }

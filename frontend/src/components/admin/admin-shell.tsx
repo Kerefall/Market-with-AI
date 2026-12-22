@@ -4,6 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   ClipboardCheck,
+  Flag,
   MessageSquare,
   Users,
   Store,
@@ -16,6 +17,7 @@ import type { User } from "@/lib/market-store";
 import { Button } from "@/components/ui/button";
 const links = [
   { href: "moderation", label: "Модерация", icon: ClipboardCheck },
+  { href: "complaints", label: "Жалобы", icon: Flag },
   { href: "reviews", label: "Отзывы", icon: MessageSquare },
   { href: "users", label: "Пользователи", icon: Users },
   { href: "shops", label: "Магазины", icon: Store },

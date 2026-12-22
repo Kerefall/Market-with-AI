@@ -2933,3 +2933,27 @@
   color: #737373;
   font-weight: 400;
 }
+
+/* Жалоба на товар, магазин или отзыв. */
+.shop-report {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  color: #6b6b6b;
+  font-size: 12px;
+}
+.shop-report:hover {
+  color: var(--primary);
+}
+.shop-report-dialog form {
+  display: grid;
+  gap: 16px;
+  margin-top: 24px;
+}
+.shop-report-dialog > button:not(.shop-dialog-close) {
+  margin-top: 24px;
+}
+.shop-report-dialog .shop-select {
+  border: 1px solid var(--border);
+}
