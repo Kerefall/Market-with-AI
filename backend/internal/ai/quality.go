@@ -6,6 +6,7 @@ import (
 	"log"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,8 +21,10 @@ var (
 	thousandsRe = regexp.MustCompile(`(\d)[ \x{00a0}\x{202f}](\d{3})(\D|$)`)
 	numberRe    = regexp.MustCompile(`\d+(?:[.,]\d+)?`)
 	markdownRe  = regexp.MustCompile("(?m)\\*\\*|__|```[a-z]*|^\\s*#+\\s*|^\\s*[-*•]\\s+")
-	metaRe      = regexp.MustCompile(`(?i)^\s*(конечно|разумеется|вот (ваше|готовое|описание|текст)|готово|описание( товара)?:|как (ии|языковая модель)|к сожалению)`)
-	sentenceRe  = regexp.MustCompile(`[.!?…]+(\s|$)`)
+	metaRe      = regexp.MustCompile(`(?i)^\s*(привет|здравствуй|добрый день|конечно|разумеется|вот (ваше|готовое|описание|текст)|готово|описание( товара)?:|как (ии|языковая модель)|к сожалению)`)
+	// Служебные поля запроса, попавшие в описание.
+	leakRe     = regexp.MustCompile(`(?i)тон(ом)? текста|ключев(ые|ых) слов`)
+	sentenceRe = regexp.MustCompile(`[.!?…]+(\s|$)`)
 	// Обещания, которые нельзя давать, если их нет в данных о товаре.
 	claims = []string{"гаранти", "сертифи", "бесплатн", "скидк", "бестселлер", "самый продаваем", "лучший на рынке"}
 )
@@ -115,7 +118,56 @@ func descriptionProblems(text, input string) []string {
 	if bad := inventedNumbers(text, numbers(input)); len(bad) > 0 {
 		out = append(out, "этих чисел нет в данных: "+strings.Join(bad, ", "))
 	}
+	if leakRe.MatchString(text) {
+		out = append(out, "не упоминай тон текста и ключевые слова")
+	}
+	return append(out, missingFacts(text, input)...)
+}
+
+// maxFactLen: длинные значения — это обычно свободный текст, требовать из него каждое число не нужно.
+const maxFactLen = 60
+
+// missingFacts требует назвать товар и привести числа из характеристик цифрами. Без этого модель пишет числа словами
+// («девятнадцать на двадцать» вместо «150×200»), и проверка на выдуманные числа такую ошибку не видит.
+func missingFacts(text, input string) []string {
+	var out []string
+	low := strings.ReplaceAll(strings.ToLower(text), "ё", "е")
+	found := numbers(text)
+	for _, line := range strings.Split(input, "\n") {
+		if line == "</товар>" {
+			break
+		}
+		if name, ok := strings.CutPrefix(line, "Название: "); ok {
+			if stem := nameStem(name); stem != "" && !strings.Contains(low, stem) {
+				out = append(out, "назови товар, как в данных: "+truncateRunes(name, maxFactLen))
+			}
+			continue
+		}
+		fact, ok := strings.CutPrefix(line, "- ")
+		if !ok || len([]rune(fact)) > maxFactLen {
+			continue
+		}
+		for _, n := range numbers(fact) {
+			if !slices.Contains(found, n) {
+				out = append(out, "напиши цифрами, точно как в данных: "+fact)
+				break
+			}
+		}
+	}
 	return out
+}
+
+// nameStem — начало первого слова названия, общее для разных падежей: «Перчатки» → «перча».
+func nameStem(name string) string {
+	words := strings.FieldsFunc(strings.ReplaceAll(strings.ToLower(name), "ё", "е"), func(r rune) bool { return !unicode.IsLetter(r) })
+	if len(words) == 0 {
+		return ""
+	}
+	r := []rune(words[0])
+	if len(r) < 4 {
+		return ""
+	}
+	return string(r[:min(len(r)-1, 5)])
 }
 
 func priceProblems(text, input string, st priceStats) []string {

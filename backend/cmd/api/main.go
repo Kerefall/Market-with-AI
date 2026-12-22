@@ -15,6 +15,7 @@ import (
 	"shopai/internal/config"
 	"shopai/internal/db"
 	"shopai/internal/httpapi"
+	"shopai/internal/jobs"
 	"shopai/internal/notify"
 	"shopai/internal/order"
 	"shopai/internal/payment"
@@ -67,19 +68,35 @@ func main() {
 		workers.Add(1)
 		go func() { defer workers.Done(); run() }()
 	}
-	background(func() { notify.Run(ctx, pool, mailer, 5*time.Second) })
 	refunds := payment.NewHandler(pool, cfg.CPPublicID, cfg.CPAPISecret)
 	refunds.EnablePublicDemo(cfg.CPPublicDemo)
-	background(func() { refunds.RunRefunds(ctx) })
-	background(func() { cleanup.Loop(ctx, pool, cfg.RetentionDays, 24*time.Hour) })
 	// Автоотмена резервов включается только при настроенной онлайн-оплате.
-	if cfg.OnlinePayments() && cfg.OrderPaymentTimeout > 0 {
-		background(func() { order.RunExpiry(ctx, pool, cfg.OrderPaymentTimeout, time.Minute) })
+	var orderTimeout time.Duration
+	if cfg.OnlinePayments() {
+		orderTimeout = cfg.OrderPaymentTimeout
+	}
+	handler := httpapi.NewRouter(pool, cfg)
+	if cfg.CronSecret != "" {
+		// Между запросами процесс заморожен: задачи запускают фронтенд и cron через /internal/jobs.
+		runner := jobs.Runner{Pool: pool, Mailer: mailer, Refunds: refunds, OrderTimeout: orderTimeout, RetentionDays: cfg.RetentionDays}
+		mux := http.NewServeMux()
+		mux.Handle("GET /internal/jobs", runner.Handler(cfg.CronSecret))
+		mux.Handle("POST /internal/jobs", runner.Handler(cfg.CronSecret))
+		mux.Handle("/", handler)
+		handler = mux
+		log.Println("jobs: фоновые задачи запускаются запросами к /internal/jobs")
+	} else {
+		background(func() { notify.Run(ctx, pool, mailer, 5*time.Second) })
+		background(func() { refunds.RunRefunds(ctx) })
+		background(func() { cleanup.Loop(ctx, pool, cfg.RetentionDays, 24*time.Hour) })
+		if orderTimeout > 0 {
+			background(func() { order.RunExpiry(ctx, pool, orderTimeout, time.Minute) })
+		}
 	}
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           httpapi.NewRouter(pool, cfg),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

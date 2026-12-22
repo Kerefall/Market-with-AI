@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "go",
+  "regions": ["fra1"],
+  "crons": [{ "path": "/internal/jobs", "schedule": "0 3 * * *" }]
+}

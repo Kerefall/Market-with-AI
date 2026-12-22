@@ -78,3 +78,23 @@ func TestSimilarWords(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestMissingFacts(t *testing.T) {
+	input := descriptionUser("Плед флисовый", "Декор", "дружелюбный", []Attribute{{Name: "Размер", Value: "150×200 см"}, {Name: "Материал", Value: "флис"}}, []string{"плед 2026"})
+	if p := missingFacts("Мягкий плед из флиса, размер 150×200 см.", input); len(p) != 0 {
+		t.Errorf("верный текст отклонён: %v", p)
+	}
+	// Настоящий ответ модели: неверный размер словами.
+	if p := missingFacts("Плед размером девятнадцать на двадцать сантиметров.", input); len(p) != 1 {
+		t.Errorf("число словами не замечено: %v", p)
+	}
+	if p := missingFacts("Уютная вещь 150×200 см.", input); len(p) != 1 {
+		t.Errorf("пропажа названия не замечена: %v", p)
+	}
+	if !leakRe.MatchString("Органайзер имеет тон текста: дружелюбный.") {
+		t.Error("служебное поле в тексте не замечено")
+	}
+	if len(commonProblems("Привет! Удобный плед.", input)) == 0 {
+		t.Error("приветствие не замечено")
+	}
+}
