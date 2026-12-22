@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import {
   productFromApi,
+  categoryTree,
   useMarket,
   type ApiProduct,
   type Product,
@@ -160,12 +161,12 @@ export function Catalog({ collectionId }: { collectionId?: string }) {
             >
               Все товары
             </button>
-            {categoryOptions.map((item) => (
+            {categoryTree(categoryOptions).map((item) => (
               <button
                 key={item.id}
                 className={
                   (category === String(item.id) ? "is-active " : "") +
-                  (item.parent_id ? "shop-subcategory" : "")
+                  (item.parent ? "shop-subcategory" : "")
                 }
                 onClick={() => update({ category: String(item.id) })}
               >

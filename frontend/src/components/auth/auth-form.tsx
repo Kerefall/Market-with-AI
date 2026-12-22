@@ -19,8 +19,16 @@ export function AuthForm({
   audience?: "seller" | "buyer";
 }) {
   const router = useRouter();
-  const shop = useSearchParams().get("shop");
+  const params = useSearchParams();
+  const shop = params.get("shop");
+  const next = params.get("next");
   const shopSuffix = shop ? "?shop=" + encodeURIComponent(shop) : "";
+  // Между входом и регистрацией сохраняем страницу, с которой пришёл покупатель.
+  const switchQuery = new URLSearchParams({
+    ...(shop ? { shop } : {}),
+    ...(next ? { next } : {}),
+  }).toString();
+  const switchSuffix = switchQuery ? "?" + switchQuery : "";
   const registering = mode === "register";
   const buyer = audience === "buyer";
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -33,19 +41,19 @@ export function AuthForm({
     const data = new FormData(form);
     const email = String(data.get("email") ?? "").trim();
     const password = String(data.get("password") ?? "");
-    const next: Record<string, string> = {};
+    const found: Record<string, string> = {};
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
-      next.email = "Некорректный адрес электронной почты.";
-    if (!password) next.password = "Обязательное поле.";
+      found.email = "Некорректный адрес электронной почты.";
+    if (!password) found.password = "Обязательное поле.";
     if (registering && password.length < 8)
-      next.password = "Минимум 8 символов.";
+      found.password = "Минимум 8 символов.";
     if (new TextEncoder().encode(password).length > 72)
-      next.password = "Пароль слишком длинный.";
-    setErrors(next);
+      found.password = "Пароль слишком длинный.";
+    setErrors(found);
     setError("");
-    if (Object.keys(next).length) {
+    if (Object.keys(found).length) {
       (
-        form.elements.namedItem(Object.keys(next)[0]) as HTMLInputElement
+        form.elements.namedItem(Object.keys(found)[0]) as HTMLInputElement
       )?.focus();
       return;
     }
@@ -57,7 +65,7 @@ export function AuthForm({
         method: "POST",
         body,
       });
-      const target = new URLSearchParams(window.location.search).get("next");
+      const target = next;
       const role = result.user.role;
       // Чужой кабинет после входа не открываем: он всё равно недоступен.
       const allowed = (prefix: string) =>
@@ -121,6 +129,12 @@ export function AuthForm({
               </Link>
             ))}
           </nav>
+          {buyer && next && (
+            <p className="auth-hint mb-4">
+              Войдите или зарегистрируйтесь, чтобы пользоваться корзиной и
+              избранным. Выбранный товар сохранится.
+            </p>
+          )}
           <form onSubmit={submit} noValidate aria-labelledby="auth-title">
             <div className="auth-field">
               <Label htmlFor="email">Электронная почта</Label>
@@ -221,7 +235,7 @@ export function AuthForm({
               href={
                 base +
                 (registering ? "/login" : "/register") +
-                shopSuffix
+                switchSuffix
               }
             >
               {registering ? "Войти" : "Зарегистрироваться"}

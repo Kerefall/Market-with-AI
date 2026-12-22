@@ -62,7 +62,9 @@ const messages: Record<string, string> = {
   "some products are unavailable":
     "Часть товаров больше недоступна. Корзину нужно обновить.",
   "backend unavailable": "Сервер недоступен. Попробуйте позже.",
-  "invalid email or password": "Проверьте email и пароль.",
+  "invalid email or password":
+    "Неверная почта или пароль. Если аккаунта ещё нет, зарегистрируйтесь.",
+  "AI is not configured": "ИИ пока не подключён.",
   "email already taken": "Этот email уже зарегистрирован.",
   "user not found": "Пользователь не найден.",
   "sku already exists": "Товар с таким артикулом уже существует.",
@@ -93,6 +95,12 @@ function request(path: string, options: RequestInit) {
       if (shop) headers.set("x-shop-id", shop);
     } catch {}
   }
+  if (
+    typeof window !== "undefined" &&
+    !headers.has("x-market-side") &&
+    /^\/(catalog|buyer)(\/|$)/.test(window.location.pathname)
+  )
+    headers.set("x-market-side", "store");
   if (options.body && !(options.body instanceof FormData))
     headers.set("content-type", "application/json");
   return fetch("/api" + path, {

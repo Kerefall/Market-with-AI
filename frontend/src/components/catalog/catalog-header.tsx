@@ -6,6 +6,7 @@ import Link from "next/link";
 import { DropdownMenu } from "radix-ui";
 import {
   Box,
+  Check,
   Heart,
   LayoutGrid,
   Search,
@@ -26,7 +27,7 @@ import { BuyerAssistant } from "./buyer-assistant";
 export function CatalogHeader() {
   const { profile, user, isOwnShop, products, ready } = useMarket();
   const { error: favoriteError } = useFavorites();
-  const { count, notice } = useShopping();
+  const { count, notice, dismissNotice } = useShopping();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -35,6 +36,12 @@ export function CatalogHeader() {
     if (ready && profile.id && productId && products.some((product) => product.id === productId))
       recordShopEvent(profile.id, "view");
   }, [profile.id, pathname, products, ready]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(dismissNotice, 4000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- таймер заводим только на новое сообщение
+  }, [notice]);
   return (
     <>
       <header className="shop-header">
@@ -86,9 +93,11 @@ export function CatalogHeader() {
               </Button>
             </form>
           </div>
-          <div className="shop-header-actions">
-            <BuyerAssistant key={profile.id ?? "store"} shopId={profile.id} ready={ready} />
-            {user ? (
+          <div className={"shop-header-actions" + (user ? "" : " is-guest")}>
+            {user && (
+              <BuyerAssistant key={profile.id ?? "store"} shopId={profile.id} ready={ready} />
+            )}
+            {!ready && !user ? null : user ? (
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild>
                   <button type="button" aria-label="Меню профиля">
@@ -142,6 +151,7 @@ export function CatalogHeader() {
                 <span>Войти</span>
               </Link>
             )}
+            {user && (<>
             <Link
               href={storeLink("/catalog/orders", profile.id)}
               aria-current={
@@ -169,6 +179,7 @@ export function CatalogHeader() {
               {count > 0 && <b>{count}</b>}
               <span>Корзина</span>
             </Link>
+            </>)}
           </div>
         </nav>
       </header>
@@ -177,14 +188,24 @@ export function CatalogHeader() {
           {favoriteError}
         </p>
       )}
-      <span className="sr-only" role="status" aria-live="polite">
-        {notice}
-      </span>
+      <div className="shop-toast-area" role="status" aria-live="polite">
+        {notice && (
+          <div className="shop-toast">
+            {notice.added && <Check size={18} aria-hidden="true" />}
+            <span>{notice.text}</span>
+            {notice.added && (
+              <Link href={storeLink("/catalog/cart", profile.id)} onClick={dismissNotice}>
+                В корзину
+              </Link>
+            )}
+          </div>
+        )}
+      </div>
     </>
   );
 }
 export function CatalogFooter() {
-  const { profile } = useMarket();
+  const { profile, user } = useMarket();
   return (
     <footer className="shop-footer">
       <Link
@@ -195,7 +216,7 @@ export function CatalogFooter() {
       </Link>
       <div>
         <Link href={storeLink("/catalog", profile.id)}>Каталог</Link>
-        <Link href={storeLink("/catalog/orders", profile.id)}>Заказы</Link>
+        {user && <Link href={storeLink("/catalog/orders", profile.id)}>Заказы</Link>}
         <Link href="/login">Продавцам</Link>
       </div>
     </footer>

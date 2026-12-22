@@ -159,17 +159,10 @@ export function SellerNavigation() {
       <div className="mt-auto">
         <PasswordChange />
         <div className="seller-user">
-          <span className="seller-user-avatar">
-            <Image
-              src="/images/user-avatar.jpg"
-              alt="Аватар пользователя"
-              width={32}
-              height={32}
-              className="size-8 rounded-full object-cover"
-              unoptimized
-            />
+          <span className="seller-user-avatar" aria-hidden="true">
+            {(user?.email ?? "").charAt(0).toUpperCase()}
           </span>
-          <span className="flex-1">
+          <span className="min-w-0 flex-1 truncate" title={user?.email}>
             {user?.email}
             <small>Владелец</small>
           </span>

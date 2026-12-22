@@ -4,11 +4,11 @@ import {
   useContext,
   useEffect,
   useState,
-  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { api, ApiError } from "./api";
 import { useMarket } from "./market-store";
+import { useSignIn } from "./sign-in";
 type Favorites = {
   ids: string[];
   pending: boolean;
@@ -41,14 +41,6 @@ function read() {
   } catch {}
   return cached;
 }
-function subscribe(callback: () => void) {
-  window.addEventListener("storage", callback);
-  window.addEventListener("market-favorites-change", callback);
-  return () => {
-    window.removeEventListener("storage", callback);
-    window.removeEventListener("market-favorites-change", callback);
-  };
-}
 export function FavoritesProvider({ children }: { children: ReactNode }) {
   const { user, ready } = useMarket();
   const userId = user?.id;
@@ -58,7 +50,7 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
   } | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const guest = useSyncExternalStore(subscribe, read, () => empty);
+  const signIn = useSignIn();
   useEffect(() => {
     if (!ready || !userId) return;
     const controller = new AbortController();
@@ -77,7 +69,6 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
           );
         });
         localStorage.setItem("market-favorites-v2:guest", JSON.stringify(failed));
-        window.dispatchEvent(new Event("market-favorites-change"));
       }
       const ids = await api<number[]>("/buyer/favorites", {
         signal: controller.signal,
@@ -89,23 +80,26 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
       });
     return () => controller.abort();
   }, [ready, userId]);
-  const ids = !ready ? empty : userId ? (server?.userId === userId ? server.ids : empty) : guest;
+  const ids = ready && userId && server?.userId === userId ? server.ids : empty;
   async function toggle(id: string) {
-    if (pending) return;
+    if (pending || !ready) return;
+    if (!userId) {
+      // Выбор гостя сохраняем: после входа он попадёт в избранное аккаунта.
+      try {
+        localStorage.setItem("market-favorites-v2:guest", JSON.stringify([...new Set([...read(), id])]));
+      } catch {}
+      signIn();
+      return;
+    }
     setPending(true);
     setError("");
     try {
       const has = ids.includes(id);
-      if (userId)
-        await api("/buyer/favorites/" + id, {
-          method: has ? "DELETE" : "POST",
-        });
+      await api("/buyer/favorites/" + id, {
+        method: has ? "DELETE" : "POST",
+      });
       const next = has ? ids.filter((item) => item !== id) : [...ids, id];
-      if (userId) setServer({ userId, ids: next });
-      else {
-        localStorage.setItem("market-favorites-v2:guest", JSON.stringify(next));
-        window.dispatchEvent(new Event("market-favorites-change"));
-      }
+      setServer({ userId, ids: next });
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Не удалось изменить избранное.",

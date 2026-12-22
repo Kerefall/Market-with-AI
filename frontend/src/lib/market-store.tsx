@@ -77,6 +77,17 @@ export type User = {
   is_blocked: boolean;
 };
 export type Category = { id: number; name: string; parent_id?: number };
+// Раздел, а сразу под ним его подкатегории.
+export function categoryTree(items: Category[]) {
+  return items
+    .filter((item) => !items.some((parent) => parent.id === item.parent_id))
+    .flatMap((parent) => [
+      { ...parent, parent: "" },
+      ...items
+        .filter((item) => item.parent_id === parent.id)
+        .map((item) => ({ ...item, parent: parent.name })),
+    ]);
+}
 export type ApiProduct = {
   id: number;
   category_id: number | null;
@@ -403,7 +414,14 @@ export function MarketProvider({
         if (shopId) {
           // Владелец получает карточку своего магазина из авторизованного API, включая ожидание модерации.
           const owned = ownedShops.find((shop) => String(shop.id) === shopId);
-          const shop = owned ?? await api<ApiShop>("/catalog/shops/" + encodeURIComponent(shopId), { signal });
+          const shop = owned ?? await api<ApiShop>("/catalog/shops/" + encodeURIComponent(shopId), { signal }).catch(async (error: unknown) => {
+            // На витрине вошёл покупатель, а магазин на проверке открыл из кабинета его владелец.
+            if (!(error instanceof ApiError) || error.status !== 404) throw error;
+            const mine = await api<ApiShop[]>("/shops", { signal, headers: { "x-market-side": "seller" } }).catch(() => []);
+            const own = mine.find((shop) => String(shop.id) === shopId);
+            if (!own) throw error;
+            return own;
+          });
           next.profile = profileFromApi(shop);
           next.hasShop = true;
           const [products, visibleCategories] = await Promise.all([

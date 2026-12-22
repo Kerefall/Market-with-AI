@@ -972,6 +972,67 @@ paths:
                     },
                 }
         "502": { description: Ошибка ИИ-провайдера }
+  /api/ai/card:
+    post:
+      tags: [AI]
+      summary: Разбор карточки товара
+      description: Советы, категория, характеристики и ключевые слова. Значения, которых нет в данных о товаре, приходят пустыми. Ничего не сохраняет.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                category_id: { type: integer }
+                brand: { type: string }
+                description: { type: string }
+                attributes: { type: array, items: { type: object } }
+                keywords: { type: array, items: { type: string } }
+                photos: { type: integer }
+                price: { type: number }
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tips: { type: array, items: { type: string } }
+                  category: { type: string }
+                  attributes: { type: array, items: { type: object } }
+                  keywords: { type: array, items: { type: string } }
+        "502": { description: Ошибка ИИ-провайдера }
+        "503": { description: ИИ не подключён }
+  /api/ai/shop:
+    post:
+      tags: [AI]
+      summary: Описание магазина для витрины
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                description: { type: string, description: Черновик продавца }
+                new: { type: boolean, description: "Магазин ещё не создан, товары текущего не учитывать" }
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  description: { type: string }
+        "502": { description: Ошибка ИИ-провайдера }
+        "503": { description: ИИ не подключён }
   /api/ai/price:
     post:
       tags: [AI]
@@ -1154,10 +1215,11 @@ paths:
       tags: [Catalog]
       summary: Помощник покупателя Люся
       description: |
-        Без авторизации, диалог на сервере не хранится: клиент передаёт историю сам, последнее сообщение — от покупателя.
+        Только для вошедших. Диалог на сервере не хранится: клиент передаёт историю сам, последнее сообщение — от покупателя.
         Товары и цены берутся из каталога. При provider = catalog ответ собран поиском, без модели
         (модель не подключена, недоступна, превышен общий лимит или она назвала цену, которой нет в каталоге).
         Лимит — 15 в минуту с IP.
+      security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:

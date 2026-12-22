@@ -99,7 +99,9 @@ func TestSearchTyposAndRelated(t *testing.T) {
 		t.Fatalf("нашлось лишнее: %v", res["total"])
 	}
 	tech := scanOne[int64](t, pool, "SELECT id FROM shops WHERE name = 'Техника рядом'")
-	bot := call("POST", "/catalog/assistant", "", obj{"shop_id": tech, "messages": []obj{{"role": "user", "text": "ищу науншики"}}}, 200)
+	// Гостю помощник недоступен: лимит обращений к модели общий.
+	call("POST", "/catalog/assistant", "", obj{"shop_id": tech, "messages": []obj{{"role": "user", "text": "ищу наушники"}}}, 401)
+	bot := call("POST", "/catalog/assistant", login(call, "home@shop.test", "seller12345"), obj{"shop_id": tech, "messages": []obj{{"role": "user", "text": "ищу науншики"}}}, 200)
 	if raw, _ := json.Marshal(bot); !strings.Contains(string(raw), "Наушники") {
 		t.Fatalf("помощник не понял опечатку: %s", raw)
 	}

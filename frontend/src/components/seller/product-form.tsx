@@ -20,13 +20,23 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { saveProduct, useMarket, type Product } from "@/lib/market-store";
+import { categoryTree, saveProduct, useMarket, type Product } from "@/lib/market-store";
 import { api } from "@/lib/api";
 import { readImage } from "@/lib/read-image";
 import { Panel } from "./seller-ui";
+import { LucyStatus, type LucyState } from "./lucy-status";
 
 type Attribute = NonNullable<Product["attributes"]>[number];
 type Variant = NonNullable<Product["variantRows"]>[number];
+
+type CardAdvice = {
+  tips: string[];
+  category: string;
+  attributes: { name: string; value: string }[];
+  keywords: string[];
+};
+// Где показать ответ Люси: рядом с той кнопкой, которую нажали.
+type Place = "description" | "banner" | "quality" | "help" | "price";
 
 const clothingFields = [
   { name: "Пол", values: ["Мужской", "Женский", "Унисекс"] },
@@ -43,11 +53,19 @@ const clothingFields = [
 
 export function ProductForm({ product }: { product?: Product }) {
   const router = useRouter();
-  const { categories } = useMarket();
+  const { categoryOptions } = useMarket();
+  const categoryList = categoryTree(categoryOptions);
   // Список товаров обновляется в фоне, а форма хранит то, что продавец увидел при открытии.
   const [initial] = useState(product);
   const [saving, setSaving] = useState(false);
-  const [aiPending, setAiPending] = useState(false);
+  const [lucy, setLucy] = useState<LucyState & { place: Place }>();
+  const aiPending = Boolean(lucy?.pending);
+  const [writing, setWriting] = useState(false);
+  const [advice, setAdvice] = useState<CardAdvice>();
+  const attributesPanel = useRef<HTMLDivElement>(null);
+  const status = (place: Place) => (
+    <LucyStatus state={lucy?.place === place ? lucy : undefined} />
+  );
   const fileInput = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(product?.name ?? "");
   const [category, setCategory] = useState(product?.category ?? "");
@@ -82,22 +100,21 @@ export function ProductForm({ product }: { product?: Product }) {
   );
   const [selectedVariants, setSelectedVariants] = useState<string[]>([]);
   const [priceSuggestion, setPriceSuggestion] = useState("");
-  const [qualityChecked, setQualityChecked] = useState(false);
-  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
   async function fillPhoto() {
     if (!photos[selectedPhoto]) {
-      setError("Сначала добавьте фотографию товара.");
+      setLucy({ place: "help", text: "Сначала добавьте фотографию товара.", error: true });
       return;
     }
-    setAiPending(true);
-    setError("");
+    setLucy({ place: "help", text: "Люся рассматривает фото...", pending: true });
+    setWriting(true);
     try {
       const response = await fetch(photos[selectedPhoto]);
       const blob = await response.blob();
       const data = await readImage(
         new File([blob], "product", { type: blob.type }),
+        true,
       );
       const result = await api<{
         name: string;
@@ -119,15 +136,19 @@ export function ProductForm({ product }: { product?: Product }) {
           )
           .map((attr) => ({ ...attr, group: "Дополнительные" })),
       ]);
-      setNotice(
-        "Описание подготовлено по фотографии. Проверьте текст перед сохранением.",
-      );
+      if (result.attributes.length) setAttributeTab("Дополнительные");
+      setLucy({
+        place: "help",
+        text: "Готово: описание и характеристики заполнены по фото. Проверьте их перед сохранением.",
+      });
     } catch (e) {
-      setError(
-        e instanceof Error ? e.message : "Не удалось распознать фотографию.",
-      );
+      setLucy({
+        place: "help",
+        text: e instanceof Error ? e.message : "Не удалось распознать фотографию.",
+        error: true,
+      });
     } finally {
-      setAiPending(false);
+      setWriting(false);
     }
   }
   async function changePhotos(event: ChangeEvent<HTMLInputElement>) {
@@ -141,7 +162,7 @@ export function ProductForm({ product }: { product?: Product }) {
     setError("");
     setReadingPhoto(true);
     try {
-      const added = await Promise.all(files.map(readImage));
+      const added = await Promise.all(files.map((file) => readImage(file)));
       setPhotos((current) => Array.from(new Set([...current, ...added])));
     } catch (error) {
       setError(
@@ -203,46 +224,147 @@ export function ProductForm({ product }: { product?: Product }) {
     return items.find((item) => item.name === category)?.id;
   }
 
-  async function proposeDescription() {
+  async function proposeDescription(
+    place: Place,
+    extra: Partial<CardAdvice> = {},
+    done = "Готово, описание написано. Проверьте текст.",
+  ) {
     if (!name.trim()) {
-      setError("Сначала укажите название товара.");
+      setLucy({ place, text: "Сначала укажите название товара.", error: true });
       return;
     }
-    setAiPending(true);
-    setError("");
+    setLucy({ place, text: "Люся пишет описание...", pending: true });
+    setWriting(true);
     try {
       const result = await api<{ description: string }>("/ai/description", {
         method: "POST",
         body: JSON.stringify({
           name: name.trim(),
           category_id: await categoryId(),
-          attributes: attributes.filter((item) => item.name && item.value),
-          keywords: tags
-            .split(",")
-            .map((tag) => tag.trim())
-            .filter(Boolean),
+          attributes: (extra.attributes ?? attributes).filter(
+            (item) => item.name && item.value,
+          ),
+          keywords: extra.keywords ?? tagList(),
         }),
       });
       setDescription(result.description);
-      setNotice("Описание добавлено.");
+      setLucy({ place, text: done });
     } catch (error) {
-      setError(
-        error instanceof Error
-          ? error.message
-          : "Не удалось получить описание.",
-      );
+      setLucy({
+        place,
+        text:
+          error instanceof Error
+            ? error.message
+            : "Не удалось получить описание.",
+        error: true,
+      });
     } finally {
-      setAiPending(false);
+      setWriting(false);
     }
+  }
+
+  function tagList() {
+    return tags
+      .split(",")
+      .map((tag) => tag.trim())
+      .filter(Boolean);
+  }
+
+  // Люся разбирает карточку: советы, категория, характеристики и ключевые слова.
+  async function askCard(place: Place, text: string) {
+    if (!name.trim()) {
+      setLucy({ place, text: "Сначала укажите название товара.", error: true });
+      return;
+    }
+    setLucy({ place, text, pending: true });
+    try {
+      const result = await api<CardAdvice>("/ai/card", {
+        method: "POST",
+        body: JSON.stringify({
+          name: name.trim(),
+          category_id: await categoryId(),
+          brand,
+          description,
+          attributes: attributes.map(({ name, value }) => ({ name, value })),
+          keywords: tagList(),
+          photos: photos.length,
+          price: Number(basePrice) || 0,
+        }),
+      });
+      setLucy(undefined);
+      return result;
+    } catch (error) {
+      setLucy({
+        place,
+        text: error instanceof Error ? error.message : "Люся не ответила.",
+        error: true,
+      });
+    }
+  }
+
+  // Заполненное продавцом не трогаем: дописываем только пустое и новое.
+  function applyAdvice(result: CardAdvice) {
+    const key = (value: string) => value.trim().toLowerCase();
+    const nextAttributes = attributes.map((item) => {
+      const found = result.attributes.find((a) => key(a.name) === key(item.name));
+      return found && !item.value.trim() ? { ...item, value: found.value } : item;
+    });
+    for (const item of result.attributes)
+      if (!nextAttributes.some((a) => key(a.name) === key(item.name)))
+        nextAttributes.push({ ...item, group: "Рекомендуемые" });
+    const nextTags = [...tagList()];
+    for (const word of result.keywords)
+      if (!nextTags.includes(word) && [...nextTags, word].join(", ").length <= 300)
+        nextTags.push(word);
+    setAttributes(nextAttributes);
+    setTags(nextTags.join(", "));
+    if (!category && result.category) setCategory(result.category);
+    if (result.attributes.length) {
+      setAttributeTab("Рекомендуемые");
+      attributesPanel.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    return { attributes: nextAttributes, keywords: nextTags };
+  }
+
+  async function pickAttributes() {
+    const result = await askCard("help", "Люся подбирает характеристики...");
+    if (!result) return;
+    applyAdvice(result);
+    const blank = result.attributes.filter((item) => !item.value).length;
+    setLucy({
+      place: "help",
+      text: result.attributes.length
+        ? "Готово, добавлено характеристик: " +
+          result.attributes.length +
+          (blank ? ". Пустые значения впишите сами: Люся их не знает." : ". Проверьте значения.")
+        : "Новых характеристик не нашлось.",
+    });
+  }
+
+  async function checkQuality() {
+    setAdvice(undefined);
+    const result = await askCard("quality", "Люся изучает карточку...");
+    if (result) setAdvice(result);
+  }
+
+  async function applyRecommendation() {
+    if (!advice) return;
+    const extra = applyAdvice(advice);
+    setAdvice(undefined);
+    const done = "Готово. Проверьте характеристики и текст перед сохранением.";
+    // Готовое описание не переписываем.
+    if (description.trim().length < 150)
+      await proposeDescription("quality", extra, done);
+    else setLucy({ place: "quality", text: done });
   }
 
   async function proposePrice() {
     if (!name.trim() || !category) {
-      setError("Сначала укажите название и категорию товара.");
+      setLucy({ place: "price", text: "Сначала укажите название и категорию товара.", error: true });
       return;
     }
-    setAiPending(true);
-    setError("");
+    setPriceSuggestion("");
+    setLucy({ place: "price", text: "Люся сравнивает цены...", pending: true });
     try {
       const result = await api<{
         similar_count: number;
@@ -269,14 +391,16 @@ export function ProductForm({ product }: { product?: Product }) {
               result.explanation
           : result.explanation,
       );
+      setLucy(undefined);
     } catch (error) {
-      setError(
-        error instanceof Error
-          ? error.message
-          : "Не удалось получить рекомендацию.",
-      );
-    } finally {
-      setAiPending(false);
+      setLucy({
+        place: "price",
+        text:
+          error instanceof Error
+            ? error.message
+            : "Не удалось получить рекомендацию.",
+        error: true,
+      });
     }
   }
 
@@ -312,7 +436,6 @@ export function ProductForm({ product }: { product?: Product }) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    setNotice("");
     if (!name.trim() || !category) {
       setError("Укажите название и категорию товара.");
       return;
@@ -526,8 +649,10 @@ export function ProductForm({ product }: { product?: Product }) {
                         onChange={(event) => setCategory(event.target.value)}
                       >
                         <option value="">Выберите категорию</option>
-                        {categories.map((category) => (
-                          <option key={category}>{category}</option>
+                        {categoryList.map((item) => (
+                          <option key={item.id} value={item.name}>
+                            {(item.parent ? item.parent + " / " : "") + item.name}
+                          </option>
                         ))}
                       </SelectField>
                     </label>
@@ -546,15 +671,18 @@ export function ProductForm({ product }: { product?: Product }) {
                         value={description}
                         onChange={(event) => setDescription(event.target.value)}
                         maxLength={2000}
+                        readOnly={writing}
+                        className={writing ? "lucy-writing" : ""}
                       />
                       <button
                         type="button"
                         className="w-fit text-xs text-primary underline underline-offset-2"
-                        disabled={!name.trim() || aiPending}
-                        onClick={proposeDescription}
+                        disabled={aiPending}
+                        onClick={() => proposeDescription("description")}
                       >
                         Сгенерировать описание
                       </button>
+                      {status("description")}
                     </div>
                   </div>
                 </div>
@@ -569,18 +697,19 @@ export function ProductForm({ product }: { product?: Product }) {
                 <p className="seller-muted mt-1">
                   Использует название и характеристики, которые вы указали
                 </p>
+                {status("banner")}
               </div>
               <Button
                 type="button"
                 variant="outline"
-                disabled={!name.trim() || aiPending}
-                onClick={proposeDescription}
+                disabled={aiPending}
+                onClick={() => proposeDescription("banner")}
               >
                 Улучшить текст
               </Button>
             </div>
             <Panel>
-              <div className="seller-product-section">
+              <div className="seller-product-section" ref={attributesPanel}>
                 <h2>Характеристики</h2>
                 <p>
                   Параметры по выбранной категории. Заполните обязательные и
@@ -662,6 +791,7 @@ export function ProductForm({ product }: { product?: Product }) {
                           Значение
                           <Input
                             value={attribute.value}
+                            placeholder="Впишите значение"
                             aria-label={
                               "Значение характеристики " + (index + 1)
                             }
@@ -1067,6 +1197,7 @@ export function ProductForm({ product }: { product?: Product }) {
                 >
                   Подсказать цену
                 </Button>
+                {status("price")}
                 {priceSuggestion && (
                   <p role="status" className="seller-muted self-center text-xs">
                     {priceSuggestion}
@@ -1105,25 +1236,46 @@ export function ProductForm({ product }: { product?: Product }) {
                   ))}
                 </div>
                 <div className="grid gap-2">
-                  <Button type="button" onClick={() => setQualityChecked(true)}>
+                  <Button type="button" disabled={aiPending} onClick={checkQuality}>
                     <Sparkles size={16} />
                     Проверить качество
                   </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={!name.trim() || aiPending}
-                    onClick={proposeDescription}
-                  >
-                    Применить рекомендацию
-                  </Button>
                 </div>
-                {qualityChecked && (
-                  <p className="seller-muted mt-3 text-xs" role="status">
-                    {score === 100
-                      ? "Основные поля заполнены."
-                      : "Заполните отмеченные пункты карточки."}
-                  </p>
+                {status("quality")}
+                {advice && (
+                  <div className="lucy-advice">
+                    {advice.tips.length > 0 && (
+                      <>
+                        <h3>Люся советует</h3>
+                        <ol>
+                          {advice.tips.map((tip) => (
+                            <li key={tip}>{tip}</li>
+                          ))}
+                        </ol>
+                      </>
+                    )}
+                    {!category && advice.category && (
+                      <p>Категория: {advice.category}</p>
+                    )}
+                    {advice.attributes.length > 0 && (
+                      <p>
+                        Характеристики:{" "}
+                        {advice.attributes.map((item) => item.name).join(", ")}
+                      </p>
+                    )}
+                    {advice.keywords.length > 0 && (
+                      <p>Ключевые слова: {advice.keywords.join(", ")}</p>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="px-1 text-[12px]"
+                      disabled={aiPending}
+                      onClick={applyRecommendation}
+                    >
+                      Применить рекомендацию
+                    </Button>
+                  </div>
                 )}
               </div>
             </Panel>
@@ -1141,31 +1293,27 @@ export function ProductForm({ product }: { product?: Product }) {
                   <Button
                     type="button"
                     variant="secondary"
-                    onClick={() => {
-                      setAttributeTab("Обязательные");
-                      setShowAllAttributes(true);
-                    }}
+                    className="px-1 text-[13px]"
+                    disabled={aiPending}
+                    onClick={pickAttributes}
                   >
                     Подобрать характеристики
                   </Button>
                   <Button
                     type="button"
                     variant="secondary"
-                    disabled={aiPending || !photos.length}
+                    className="px-1 text-[13px]"
+                    disabled={aiPending}
                     onClick={fillPhoto}
                   >
                     Заполнить по фото
                   </Button>
                 </div>
+                {status("help")}
               </div>
             </Panel>
           </aside>
         </div>
-        {notice && (
-          <p role="status" className="mt-4 text-primary">
-            {notice}
-          </p>
-        )}
         {error && (
           <p role="alert" className="mt-4 text-destructive">
             {error}
