@@ -9,11 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/mail"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -171,8 +171,11 @@ func (in *createInput) validate() string {
 	if in.CustomerName == "" || in.CustomerPhone == "" || in.DeliveryAddress == "" {
 		return "customer_name, customer_phone and delivery_address are required"
 	}
-	if _, err := mail.ParseAddress(in.CustomerEmail); err != nil {
+	if !httpx.ValidEmail(in.CustomerEmail) {
 		return "bad customer_email"
+	}
+	if utf8.RuneCountInString(in.CustomerName) > 200 || utf8.RuneCountInString(in.CustomerPhone) > 50 || utf8.RuneCountInString(in.DeliveryAddress) > 500 {
+		return "customer data is too long"
 	}
 	if len(in.Items) == 0 || len(in.Items) > 50 {
 		return "items must contain 1..50 positions"

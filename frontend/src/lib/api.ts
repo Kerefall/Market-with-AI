@@ -31,6 +31,16 @@ const messages: Record<string, string> = {
   "invalid transaction id": "Не удалось определить платёж.",
   "payment is not required for this order": "Оплата не требуется.",
   "order not found": "Заказ не найден.",
+  "bad customer_email": "Проверьте email получателя.",
+  "customer data is too long":
+    "Имя, телефон или адрес слишком длинные. Сократите их.",
+  "price must be between 0 and 1000000000":
+    "Укажите цену от 0 до 1 000 000 000 ₽.",
+  "stock must be between 0 and 1000000":
+    "Укажите остаток от 0 до 1 000 000 шт.",
+  "image url must start with / or http":
+    "Ссылка на изображение должна начинаться с http.",
+  "invalid value": "Проверьте введённые данные: одно из значений недопустимо.",
   "order is cancelled": "Заказ отменён.",
   "order is already paid": "Заказ уже оплачен.",
   "some products are unavailable":

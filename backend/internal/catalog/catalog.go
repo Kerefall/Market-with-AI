@@ -140,6 +140,11 @@ func (h *Handler) own(ctx context.Context, shopID, id int64) (*Product, error) {
 
 // ---------- Селлер ----------
 
+const (
+	maxPrice = 1_000_000_000
+	maxStock = 1_000_000
+)
+
 type productInput struct {
 	VariantRows *[]Variant `json:"variant_rows"`
 	Status      *string    `json:"status"`
@@ -188,11 +193,11 @@ func (in *productInput) validate() string {
 		}
 		in.Name = &n
 	}
-	if in.Price != nil && *in.Price < 0 {
-		return "price must be >= 0"
+	if in.Price != nil && (*in.Price < 0 || *in.Price > maxPrice) {
+		return "price must be between 0 and 1000000000"
 	}
-	if in.Stock != nil && *in.Stock < 0 {
-		return "stock must be >= 0"
+	if in.Stock != nil && (*in.Stock < 0 || *in.Stock > maxStock) {
+		return "stock must be between 0 and 1000000"
 	}
 	if in.Images != nil {
 		if len(*in.Images) > 5 {
@@ -201,6 +206,9 @@ func (in *productInput) validate() string {
 		for _, u := range *in.Images {
 			if strings.TrimSpace(u) == "" {
 				return "image url must not be empty"
+			}
+			if !strings.HasPrefix(u, "/") && !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
+				return "image url must start with / or http"
 			}
 		}
 	}
