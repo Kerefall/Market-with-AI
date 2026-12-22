@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { catalogTag } from "./public-catalog";
 
 // Адрес сайта для ссылок в поиске и мессенджерах. На Vercel основной домен известен из окружения.
 export const siteUrl = new URL(
@@ -13,7 +14,7 @@ export async function publicData<T>(path: string): Promise<T | null> {
   try {
     const response = await fetch(
       new URL("/api" + path, process.env.BACKEND_URL ?? "http://127.0.0.1:8080"),
-      { next: { revalidate: 300 }, signal: AbortSignal.timeout(5000) },
+      { next: { revalidate: 60, tags: [catalogTag] }, signal: AbortSignal.timeout(5000) },
     );
     return response.ok ? ((await response.json()) as T) : null;
   } catch {

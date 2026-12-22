@@ -1,5 +1,7 @@
 import { after, NextRequest, NextResponse } from "next/server";
+import { revalidateTag } from "next/cache";
 import { isIP } from "node:net";
+import { catalogTag, changesCatalog, isPublicCatalog } from "@/lib/public-catalog";
 
 export const runtime = "nodejs";
 // Покупатель и кабинет входят отдельно: вход продавцом не подменяет покупателя на витрине.
@@ -86,6 +88,10 @@ async function proxy(
   };
   if (endpoint === "auth/logout" && request.method === "POST")
     return signOut(NextResponse.json({ ok: true }));
+  const token = request.cookies.get(cookieName)?.value;
+  // Без входа ответ известен заранее: сервер ради него не беспокоим.
+  if (endpoint === "me" && request.method === "GET" && !token)
+    return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: { "cache-control": "no-store" } });
   const target = new URL(
     "/api/" + path.map(encodeURIComponent).join("/"),
     process.env.BACKEND_URL ?? "http://127.0.0.1:8080",
@@ -113,10 +119,15 @@ async function proxy(
     headers.set("accept", "text/event-stream");
   const shop = request.headers.get("x-shop-id");
   if (shop && /^\d+$/.test(shop)) headers.set("x-shop-id", shop);
-  const token = request.cookies.get(cookieName)?.value;
   if (token) headers.set("authorization", "Bearer " + token);
   try {
-    const upstream = await fetch(target, {
+    // Публичная витрина хранится рядом с сайтом: отдаём её сразу, даже если сервер и база «уснули».
+    // Ответ старше минуты обновляется в фоне, любое изменение через сайт сбрасывает его немедленно.
+    const shared = request.method === "GET" && isPublicCatalog(endpoint, request.nextUrl.searchParams);
+    const upstream = await fetch(target, shared ? {
+      next: { revalidate: 60, tags: [catalogTag] },
+      signal: AbortSignal.timeout(90000),
+    } : {
       method: request.method,
       headers,
       body: ["GET", "HEAD"].includes(request.method)
@@ -126,6 +137,8 @@ async function proxy(
       // Уснувший бесплатный сервис Render отвечает на первый запрос примерно через минуту.
       signal: AbortSignal.timeout(90000),
     });
+    if (upstream.ok && !["GET", "HEAD"].includes(request.method) && changesCatalog(endpoint))
+      revalidateTag(catalogTag, { expire: 0 });
     if (upstream.ok) runJobsAfter(request.method, endpoint);
     // Выход на всех устройствах завершает и этот сеанс.
     if (endpoint === "me/sessions/revoke" && upstream.ok)
@@ -172,7 +185,10 @@ async function proxy(
     );
     response.headers.set(
       "cache-control",
-      upstream.headers.get("cache-control") ?? "no-store",
+      // Имя загруженного фото не повторяется, поэтому его можно хранить на ближайшем к посетителю сервере.
+      endpoint.startsWith("uploads/") && upstream.ok
+        ? "public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800"
+        : (upstream.headers.get("cache-control") ?? "no-store"),
     );
     response.headers.set("x-content-type-options", "nosniff");
     const retryAfter = upstream.headers.get("retry-after");

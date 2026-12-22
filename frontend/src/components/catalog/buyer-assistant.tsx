@@ -192,7 +192,7 @@ export function BuyerAssistant({
             <div className="shop-lucy-start">
               <div className="shop-lucy-welcome">
                 <Image
-                  src="/images/lucy-robot.png"
+                  src="/images/lucy-robot.webp"
                   alt="Робот Люся"
                   width={150}
                   height={180}

@@ -3052,3 +3052,42 @@ a.shop-menu-item {
     line-height: 14px;
   }
 }
+
+.shop-skeleton {
+  display: grid;
+  gap: 28px;
+}
+.shop-skeleton-banner,
+.shop-skeleton-card > * {
+  display: block;
+  border-radius: 8px;
+  background: #f0f3f6;
+  animation: shop-skeleton 1.2s ease-in-out infinite alternate;
+}
+.shop-skeleton-banner {
+  height: 240px;
+  border-radius: 26px;
+}
+.shop-skeleton-card > span {
+  aspect-ratio: 3 / 4;
+  border-radius: 26px;
+}
+.shop-skeleton-card > i {
+  width: 40%;
+  height: 16px;
+  margin-top: 10px;
+}
+.shop-skeleton-card > i:last-child {
+  width: 75%;
+  height: 12px;
+}
+@keyframes shop-skeleton {
+  to {
+    opacity: 0.5;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shop-skeleton * {
+    animation: none;
+  }
+}

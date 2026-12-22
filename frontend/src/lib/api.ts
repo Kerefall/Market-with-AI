@@ -1,3 +1,5 @@
+import { changesCatalog, isPublicCatalog } from "./public-catalog";
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -139,11 +141,65 @@ function toError(response: Response, data: { error?: unknown }) {
   return new ApiError(message, response.status, retryAfter);
 }
 
+type Early = Record<string, { at: number; response: Promise<Response> }>;
+
+// Ответ, запрошенный до загрузки скриптов (early-requests.ts). Каждый используется один раз.
+function takeEarly(path: string, options: RequestInit) {
+  const early = (window as unknown as { __early?: Early }).__early;
+  const found = early?.[path];
+  if (!found || options.headers) return undefined;
+  delete early[path];
+  return Date.now() - found.at < 15_000 ? found.response : undefined;
+}
+
+// Витрину запоминаем на полминуты: повторный переход открывается сразу.
+// Любое действие, меняющее товары, магазины или заказы, очищает запомненное.
+const remembered = new Map<string, { at: number; data: Promise<unknown> }>();
+const rememberFor = 30_000;
+
+function endpointOf(path: string) {
+  const url = new URL(path.slice(1), "http://x/");
+  return { endpoint: url.pathname.slice(1), search: url.searchParams };
+}
+
 export async function api<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const response = await request(path, options);
+  if (typeof window === "undefined") return send<T>(path, options);
+  const { endpoint, search } = endpointOf(path);
+  if (options.method && options.method !== "GET") {
+    try {
+      return await send<T>(path, options);
+    } finally {
+      if (changesCatalog(endpoint)) remembered.clear();
+    }
+  }
+  if (!isPublicCatalog(endpoint, search)) return send<T>(path, options);
+  let entry = remembered.get(path);
+  if (!entry || Date.now() - entry.at > rememberFor) {
+    // Без signal: ответом может пользоваться не только тот, кто запросил первым.
+    const created = {
+      at: Date.now(),
+      data: send<unknown>(path, { ...options, signal: undefined }),
+    };
+    created.data.catch(() => {
+      if (remembered.get(path) === created) remembered.delete(path);
+    });
+    remembered.set(path, created);
+    entry = created;
+  }
+  const data = (await entry.data) as T;
+  options.signal?.throwIfAborted();
+  return data;
+}
+
+async function send<T>(path: string, options: RequestInit): Promise<T> {
+  const early =
+    typeof window !== "undefined" && !options.method
+      ? await takeEarly(path, options)?.catch(() => undefined)
+      : undefined;
+  const response = early ?? (await request(path, options));
   if (response.status === 204) return undefined as T;
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw toError(response, data);

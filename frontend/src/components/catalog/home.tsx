@@ -14,13 +14,14 @@ import { useMarket } from "@/lib/market-store";
 import { storeLink } from "@/lib/shopping";
 import { OtherShops } from "./other-shops";
 import { ReportButton } from "./report-button";
+import { StoreSkeleton } from "./store-skeleton";
 import { EmptyState, ImagePlaceholder, ProductCard } from "./storefront-ui";
 
 export function StoreHome() {
   const { profile, products, categoryOptions, ready, hasShop } = useMarket();
   const rail = useRef<HTMLDivElement>(null);
   const description = profile.description.trim();
-  if (!ready) return null;
+  if (!ready) return <StoreSkeleton />;
   if (!hasShop) return <EmptyState title="Магазин не найден" />;
   function categoryPhoto(id: number) {
     return products.find((product) => {

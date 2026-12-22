@@ -13,7 +13,7 @@ export function PageNotice({
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
       <Image
-        src="/images/lucy-robot.png"
+        src="/images/lucy-robot.webp"
         alt=""
         width={1199}
         height={1312}
