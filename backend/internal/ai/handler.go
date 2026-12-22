@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -28,7 +30,15 @@ type priceStats struct {
 	Avg       float64 `json:"avg"`
 	Max       float64 `json:"max"`
 	Suggested float64 `json:"suggested_price"`
+	Basis     string  `json:"basis"`
 }
+
+// С чем сравнивали цену: с товарами похожего названия или, если их мало, со всей категорией.
+const (
+	basisSimilar  = "similar"
+	basisCategory = "category"
+	minSimilar    = 3
+)
 
 type Handler struct {
 	pool *pgxpool.Pool
@@ -83,18 +93,39 @@ func (h *Handler) logRequest(ctx context.Context, userID int64, productID *int64
 		userID, productID, typ, status, int(time.Since(started).Milliseconds()))
 }
 
-func (h *Handler) complete(ctx context.Context, system, user, fallback string) (string, error) {
+// systemPrompt дополняет задачу общей настройкой помощника, которую меняет администратор.
+func (h *Handler) systemPrompt(ctx context.Context, task string) (string, error) {
 	var configured string
 	if err := h.pool.QueryRow(ctx, "SELECT system_prompt FROM assistant_settings WHERE id=true").Scan(&configured); err != nil {
 		return "", err
 	}
-	system = configured + "\n" + system
-	if h.llm.Name() == "mock" {
-		return fallback, nil
+	return configured + "\n" + task, nil
+}
+
+// priceStats считает цены опубликованных товаров категории. words — запрос websearch; пустой — вся категория.
+func (h *Handler) priceStats(ctx context.Context, categoryID int64, productID *int64, words string) (priceStats, error) {
+	var st priceStats
+	err := h.pool.QueryRow(ctx,
+		`SELECT COUNT(*), COALESCE(MIN(price), 0)::float8, COALESCE(AVG(price), 0)::float8, COALESCE(MAX(price), 0)::float8
+		 FROM products
+		 WHERE category_id = $1 AND status = 'published' AND deleted_at IS NULL AND NOT is_hidden
+		   AND ($2::bigint IS NULL OR id <> $2::bigint)
+		   AND ($3 = '' OR to_tsvector('russian', name) @@ websearch_to_tsquery('russian', $3))`,
+		categoryID, productID, words).Scan(&st.Count, &st.Min, &st.Avg, &st.Max)
+	st.Avg = math.Round(st.Avg*100) / 100
+	st.Suggested = st.Avg
+	return st, err
+}
+
+// similarWords превращает название в запрос «любое из значимых слов»: «Секатор садовый 21 см» → «Секатор or садовый».
+func similarWords(name string) string {
+	var words []string
+	for _, w := range strings.FieldsFunc(name, func(r rune) bool { return !unicode.IsLetter(r) }) {
+		if utf8.RuneCountInString(w) >= 4 {
+			words = append(words, w)
+		}
 	}
-	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	return h.llm.Complete(cctx, system, user)
+	return strings.Join(words, " or ")
 }
 
 // Description: POST /api/ai/description
@@ -146,9 +177,16 @@ func (h *Handler) Description(w http.ResponseWriter, r *http.Request) {
 		in.Tone = "дружелюбный"
 	}
 	cat := h.categoryName(ctx, in.CategoryID)
-	text, err := h.complete(ctx, DescriptionSystem,
-		descriptionUser(in.Name, cat, in.Tone, in.Attributes, in.Keywords),
-		fallbackDescription(in.Name, cat, in.Attributes))
+	text := fallbackDescription(in.Name, cat, in.Attributes)
+	var err error
+	if h.llm.Name() != "mock" {
+		var system string
+		if system, err = h.systemPrompt(ctx, DescriptionSystem); err != nil {
+			httpx.Internal(w, err)
+			return
+		}
+		text, err = generateDescription(ctx, h.llm, system, descriptionUser(in.Name, cat, in.Tone, in.Attributes, in.Keywords))
+	}
 	status := "success"
 	if err != nil {
 		status = "error"
@@ -207,31 +245,38 @@ func (h *Handler) Price(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var st priceStats
-	err := h.pool.QueryRow(ctx,
-		`SELECT COUNT(*), COALESCE(MIN(price), 0)::float8, COALESCE(AVG(price), 0)::float8, COALESCE(MAX(price), 0)::float8
-		 FROM products
-		 WHERE category_id = $1 AND status = 'published' AND deleted_at IS NULL AND NOT is_hidden
-		   AND ($2::bigint IS NULL OR id <> $2::bigint)`, in.CategoryID, in.ProductID).
-		Scan(&st.Count, &st.Min, &st.Avg, &st.Max)
+	var err error
+	if words := similarWords(in.Name); words != "" {
+		st, err = h.priceStats(ctx, *in.CategoryID, in.ProductID, words)
+		st.Basis = basisSimilar
+	}
+	if err == nil && st.Count < minSimilar {
+		st, err = h.priceStats(ctx, *in.CategoryID, in.ProductID, "")
+		st.Basis = basisCategory
+	}
 	if err != nil {
 		httpx.Internal(w, err)
 		return
 	}
-	st.Avg = math.Round(st.Avg*100) / 100
-	if st.Count > 0 {
-		st.Suggested = st.Avg
-	}
 	if st.Count == 0 {
 		h.logRequest(ctx, claims.UserID, in.ProductID, "price", "success", started)
 		httpx.JSON(w, http.StatusOK, map[string]any{
-			"similar_count": 0, "min": 0, "avg": 0, "max": 0, "suggested_price": 0,
+			"similar_count": 0, "min": 0, "avg": 0, "max": 0, "suggested_price": 0, "basis": st.Basis,
 			"explanation": "На площадке пока нет похожих товаров в этой категории, поэтому подсказать цену нельзя.",
 			"provider":    h.llm.Name(),
 		})
 		return
 	}
 	cat := h.categoryName(ctx, in.CategoryID)
-	text, err := h.complete(ctx, PriceSystem, priceUser(in.Name, cat, in.Description, st), fallbackPrice(st))
+	text := fallbackPrice(st)
+	if h.llm.Name() != "mock" {
+		var system string
+		if system, err = h.systemPrompt(ctx, PriceSystem); err != nil {
+			httpx.Internal(w, err)
+			return
+		}
+		text, err = generatePrice(ctx, h.llm, system, priceUser(in.Name, cat, in.Description, st), st)
+	}
 	status := "success"
 	if err != nil {
 		status = "error"
@@ -244,6 +289,6 @@ func (h *Handler) Price(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{
 		"similar_count": st.Count, "min": st.Min, "avg": st.Avg, "max": st.Max,
-		"suggested_price": st.Suggested, "explanation": text, "provider": h.llm.Name(),
+		"suggested_price": st.Suggested, "basis": st.Basis, "explanation": text, "provider": h.llm.Name(),
 	})
 }

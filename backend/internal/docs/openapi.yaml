@@ -956,7 +956,7 @@ paths:
     post:
       tags: [AI]
       summary: Подсказка цены по похожим товарам площадки
-      description: Цифры считаются по БД (товары той же категории), ИИ только объясняет рекомендацию.
+      description: Цифры считаются по БД, ИИ только объясняет рекомендацию. Сравнение идёт с товарами категории с похожим названием, а если их меньше трёх — со всей категорией.
       security: [{ bearerAuth: [] }]
       requestBody:
         content:
@@ -981,6 +981,7 @@ paths:
                   avg: { type: number }
                   max: { type: number }
                   suggested_price: { type: number }
+                  basis: { type: string, enum: [similar, category] }
                   explanation: { type: string }
                   provider: { type: string }
   /api/catalog/products:
