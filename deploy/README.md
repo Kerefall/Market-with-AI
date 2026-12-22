@@ -26,9 +26,13 @@
 | сайт | `BACKEND_URL` | адрес API |
 | оба | `CRON_SECRET` | одна и та же случайная строка от 16 символов |
 
-Выкладка из папки проекта (после `vercel login` и `vercel link`):
+Оба проекта связаны с репозиторием на GitHub: каждое слияние в `main` само выкладывается на сайт.
+Другие ветки не собираются (Ignored Build Step: `[ "$VERCEL_ENV" != production ]`), потому что ключи заданы только для production.
+
+Выложить вручную можно из корня репозитория (после `vercel login`): папки `backend` и `frontend` уже указаны в настройках проектов.
 
 ```bash
+vercel link --project market-with-ai-api   # или market-with-ai
 vercel deploy --prod
 ```
 
